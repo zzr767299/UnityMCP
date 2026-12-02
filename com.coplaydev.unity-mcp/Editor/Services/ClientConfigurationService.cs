@@ -84,9 +84,13 @@ namespace MCPForUnity.Editor.Services
         public bool CheckClientStatus(IMcpClientConfigurator configurator, bool attemptAutoRewrite = true)
         {
             var previous = configurator.Status;
-            var current = configurator.CheckStatus(attemptAutoRewrite);
+            // Status checks must not move a shared client entry to the current project's local port.
+            var current = configurator.CheckStatus(attemptAutoRewrite && AllowsAutomaticClientRewrite());
             return current != previous;
         }
+
+        internal static bool AllowsAutomaticClientRewrite() =>
+            HttpEndpointUtility.GetCurrentServerTransport() != ConfiguredTransport.Http;
 
         private static void CoerceTransportFor(IMcpClientConfigurator configurator)
         {

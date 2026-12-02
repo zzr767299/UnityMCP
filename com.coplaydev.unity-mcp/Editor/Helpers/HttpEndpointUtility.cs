@@ -12,12 +12,10 @@ namespace MCPForUnity.Editor.Helpers
     /// Ensures the stored value is always the base URL (without trailing path),
     /// and provides convenience accessors for specific endpoints.
     ///
-    /// HTTP Local and HTTP Remote use separate EditorPrefs keys so that switching
-    /// between scopes does not overwrite the other scope's URL.
+    /// HTTP Local uses project-specific preferences; HTTP Remote has its own user preference.
     /// </summary>
     public static class HttpEndpointUtility
     {
-        private const string LocalPrefKey = EditorPrefKeys.HttpBaseUrl;
         private const string RemotePrefKey = EditorPrefKeys.HttpRemoteBaseUrl;
         private const string DefaultLocalBaseUrl = "http://127.0.0.1:8080";
         private const string DefaultRemoteBaseUrl = "";
@@ -51,7 +49,7 @@ namespace MCPForUnity.Editor.Helpers
         /// </summary>
         public static string GetLocalBaseUrl()
         {
-            string stored = EditorPrefs.GetString(LocalPrefKey, DefaultLocalBaseUrl);
+            string stored = ProjectHttpPrefs.GetLocalUrl(DefaultLocalBaseUrl);
             return NormalizeBaseUrl(stored, DefaultLocalBaseUrl, remoteScope: false);
         }
 
@@ -61,7 +59,7 @@ namespace MCPForUnity.Editor.Helpers
         public static void SaveLocalBaseUrl(string userValue)
         {
             string normalized = NormalizeBaseUrl(userValue, DefaultLocalBaseUrl, remoteScope: false);
-            EditorPrefs.SetString(LocalPrefKey, normalized);
+            ProjectHttpPrefs.SetLocalUrl(normalized);
         }
 
         /// <summary>

@@ -50,14 +50,15 @@ namespace MCPForUnity.Editor.Windows
             { EditorPrefKeys.ValidationLevel, EditorPrefType.Int },
             { EditorPrefKeys.LastUpdateCheck, EditorPrefType.String },
             { EditorPrefKeys.LastStdIoUpgradeVersion, EditorPrefType.Int },
-            { EditorPrefKeys.LastLocalHttpServerPid, EditorPrefType.Int },
-            { EditorPrefKeys.LastLocalHttpServerPort, EditorPrefType.Int },
+            { ProjectHttpPrefs.GetKey(EditorPrefKeys.LastLocalHttpServerPid), EditorPrefType.Int },
+            { ProjectHttpPrefs.GetKey(EditorPrefKeys.LastLocalHttpServerPort), EditorPrefType.Int },
+            { ProjectHttpPrefs.GetKey(EditorPrefKeys.AutoStartOnLoad), EditorPrefType.Bool },
             
             // String prefs
             { EditorPrefKeys.EditorWindowActivePanel, EditorPrefType.String },
             { EditorPrefKeys.ClaudeCliPathOverride, EditorPrefType.String },
             { EditorPrefKeys.UvxPathOverride, EditorPrefType.String },
-            { EditorPrefKeys.HttpBaseUrl, EditorPrefType.String },
+            { ProjectHttpPrefs.GetKey(EditorPrefKeys.HttpBaseUrl), EditorPrefType.String },
             { EditorPrefKeys.HttpRemoteBaseUrl, EditorPrefType.String },
             { EditorPrefKeys.HttpTransportScope, EditorPrefType.String },
             { EditorPrefKeys.SessionId, EditorPrefType.String },
@@ -72,10 +73,10 @@ namespace MCPForUnity.Editor.Windows
             { EditorPrefKeys.LatestKnownVersion, EditorPrefType.String },
             { EditorPrefKeys.LastAssetStoreUpdateCheck, EditorPrefType.String },
             { EditorPrefKeys.LatestKnownAssetStoreVersion, EditorPrefType.String },
-            { EditorPrefKeys.LastLocalHttpServerStartedUtc, EditorPrefType.String },
-            { EditorPrefKeys.LastLocalHttpServerPidArgsHash, EditorPrefType.String },
-            { EditorPrefKeys.LastLocalHttpServerPidFilePath, EditorPrefType.String },
-            { EditorPrefKeys.LastLocalHttpServerInstanceToken, EditorPrefType.String },
+            { ProjectHttpPrefs.GetKey(EditorPrefKeys.LastLocalHttpServerStartedUtc), EditorPrefType.String },
+            { ProjectHttpPrefs.GetKey(EditorPrefKeys.LastLocalHttpServerPidArgsHash), EditorPrefType.String },
+            { ProjectHttpPrefs.GetKey(EditorPrefKeys.LastLocalHttpServerPidFilePath), EditorPrefType.String },
+            { ProjectHttpPrefs.GetKey(EditorPrefKeys.LastLocalHttpServerInstanceToken), EditorPrefType.String },
         };
 
         // Templates

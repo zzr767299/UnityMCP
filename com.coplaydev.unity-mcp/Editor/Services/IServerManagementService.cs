@@ -13,7 +13,7 @@ namespace MCPForUnity.Editor.Services
 
         /// <summary>
         /// Start the local HTTP server headless (no terminal window), redirecting its output to a
-        /// per-port launch log. Stops any existing server on the port and clears stale artifacts first.
+        /// per-port launch log. Leaves existing listeners alone.
         /// </summary>
         /// <param name="quiet">When true, skip confirmation dialogs (used by auto-start).</param>
         /// <returns>True if server was started successfully, false otherwise</returns>
@@ -44,7 +44,7 @@ namespace MCPForUnity.Editor.Services
         void LogLocalHttpServerLaunchFailure();
 
         /// <summary>
-        /// Stop the local HTTP server by finding the process listening on the configured port
+        /// Stop the local HTTP server on the configured port if this project launched it.
         /// </summary>
         bool StopLocalHttpServer();
 
@@ -53,6 +53,12 @@ namespace MCPForUnity.Editor.Services
         /// even if the current transport selection has changed.
         /// </summary>
         bool StopManagedLocalHttpServer();
+
+        /// <summary>
+        /// Whether this project has a launch record with a PID file for the configured port.
+        /// The process identity is checked separately before stopping it.
+        /// </summary>
+        bool HasManagedLocalHttpServerOnConfiguredPort();
 
         /// <summary>
         /// Best-effort detection: returns true if a local MCP HTTP server appears to be running

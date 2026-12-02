@@ -53,7 +53,7 @@ namespace MCPForUnity.Editor.Services
             // EditorPrefs read per domain load instead of an update subscription. The pref is
             // re-read every domain load, so enabling it takes effect at the next reload.
             if (!latched && !connectPending &&
-                !EditorPrefs.GetBool(EditorPrefKeys.AutoStartOnLoad, false))
+                !ProjectHttpPrefs.AutoStartOnLoad)
             {
                 return;
             }
@@ -137,7 +137,7 @@ namespace MCPForUnity.Editor.Services
                 // Only check lightweight EditorPrefs here — heavier services are touched in
                 // TryBeginAutoStart once the editor is idle. No latch when disabled: the pref
                 // is re-read on the next domain load.
-                if (!EditorPrefs.GetBool(EditorPrefKeys.AutoStartOnLoad, false)) return TickDecision.Skip;
+                if (!ProjectHttpPrefs.AutoStartOnLoad) return TickDecision.Skip;
             }
 
             // A pending reload-resume owns bridge revival — checked only when we would
@@ -181,7 +181,7 @@ namespace MCPForUnity.Editor.Services
             bool proceed;
             try
             {
-                proceed = EditorPrefs.GetBool(EditorPrefKeys.AutoStartOnLoad, false)
+                proceed = ProjectHttpPrefs.AutoStartOnLoad
                     && EditorConfigurationCache.Instance.UseHttpTransport
                     && !MCPServiceLocator.TransportManager.IsRunning(TransportMode.Http);
             }
@@ -295,7 +295,7 @@ namespace MCPForUnity.Editor.Services
             while (true)
             {
                 // Abort if user changed settings while we were waiting.
-                if (!EditorPrefs.GetBool(EditorPrefKeys.AutoStartOnLoad, false)) return;
+                if (!ProjectHttpPrefs.AutoStartOnLoad) return;
                 if (!EditorConfigurationCache.Instance.UseHttpTransport) return;
                 if (MCPServiceLocator.TransportManager.IsRunning(TransportMode.Http)) return;
 

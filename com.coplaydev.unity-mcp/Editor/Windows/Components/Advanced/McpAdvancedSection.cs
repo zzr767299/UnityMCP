@@ -174,7 +174,7 @@ namespace MCPForUnity.Editor.Windows.Components.Advanced
                 var autoStartLabel = autoStartOnLoadToggle.parent?.Q<Label>();
                 if (autoStartLabel != null)
                     autoStartLabel.tooltip = autoStartOnLoadToggle.tooltip;
-                autoStartOnLoadToggle.SetValueWithoutNotify(EditorPrefs.GetBool(EditorPrefKeys.AutoStartOnLoad, false));
+                autoStartOnLoadToggle.SetValueWithoutNotify(ProjectHttpPrefs.AutoStartOnLoad);
             }
 
             gitUrlOverride.value = EditorPrefs.GetString(EditorPrefKeys.GitUrlOverride, "");
@@ -251,7 +251,7 @@ namespace MCPForUnity.Editor.Windows.Components.Advanced
             {
                 autoStartOnLoadToggle.RegisterValueChangedCallback(evt =>
                 {
-                    EditorPrefs.SetBool(EditorPrefKeys.AutoStartOnLoad, evt.newValue);
+                    ProjectHttpPrefs.AutoStartOnLoad = evt.newValue;
                 });
             }
 
@@ -400,7 +400,7 @@ namespace MCPForUnity.Editor.Windows.Components.Advanced
 
             gitUrlOverride.value = EditorPrefs.GetString(EditorPrefKeys.GitUrlOverride, "");
             if (autoStartOnLoadToggle != null)
-                autoStartOnLoadToggle.value = EditorPrefs.GetBool(EditorPrefKeys.AutoStartOnLoad, false);
+                autoStartOnLoadToggle.SetValueWithoutNotify(ProjectHttpPrefs.AutoStartOnLoad);
             debugLogsToggle.value = EditorPrefs.GetBool(EditorPrefKeys.DebugLogs, false);
             if (logRecordToggle != null)
                 logRecordToggle.value = McpLogRecord.IsEnabled;

@@ -103,9 +103,8 @@ namespace MCPForUnity.Editor.Services
                     // Query full command line so we can validate token (reduces PID reuse risk).
                     // Use CIM via PowerShell (wmic is deprecated).
                     string ps = $"(Get-CimInstance Win32_Process -Filter \\\"ProcessId={pid}\\\").CommandLine";
-                    bool ok = ExecPath.TryRun("powershell", $"-NoProfile -Command \"{ps}\"", Application.dataPath, out var stdout, out var stderr, 5000);
-                    string combined = ((stdout ?? string.Empty) + "\n" + (stderr ?? string.Empty)).ToLowerInvariant();
-                    containsToken = combined.Contains(tokenNeedle);
+                    bool ok = ExecPath.TryRun("powershell", $"-NoProfile -Command \"{ps}\"", Application.dataPath, out var stdout, out _, 5000);
+                    containsToken = (stdout ?? string.Empty).IndexOf(tokenNeedle, StringComparison.OrdinalIgnoreCase) >= 0;
                     return ok;
                 }
 
@@ -120,19 +119,9 @@ namespace MCPForUnity.Editor.Services
             return false;
         }
 
-        private string ComputeShortHash(string input)
-        {
-            return _pidFileManager.ComputeShortHash(input);
-        }
-
         private bool TryGetStoredLocalServerPid(int expectedPort, out int pid)
         {
             return _pidFileManager.TryGetStoredPid(expectedPort, out pid);
-        }
-
-        private string GetStoredArgsHash()
-        {
-            return _pidFileManager.GetStoredArgsHash();
         }
 
         /// <summary>
@@ -253,10 +242,18 @@ namespace MCPForUnity.Editor.Services
                 return false;
             }
 
-            // First, try to stop any existing server (quietly; we'll only warn if the port remains occupied).
-            StopLocalHttpServerInternal(quiet: true);
+            // Do not replace another project's listener, or lose this project's existing launch record.
+            if (IsManagedServerLaunchProcessAlive()
+                || (TryGetLocalHttpServerHandshake(out var existingFile, out _)
+                    && TryGetPortFromPidFilePath(existingFile, out int existingPort)
+                    && TryReadPidFromPidFile(existingFile, out int existingPid)
+                    && GetListeningProcessIdsForPort(existingPort).Contains(existingPid)))
+            {
+                McpLog.Warn("This project already has a local server. Stop it before starting another.");
+                return false;
+            }
 
-            // If the port is still occupied, don't start and explain why (avoid confusing "refusing to stop" warnings).
+            // Other projects can intentionally share a server by connecting to it.
             try
             {
                 string httpUrl = HttpEndpointUtility.GetLocalBaseUrl();
@@ -265,14 +262,15 @@ namespace MCPForUnity.Editor.Services
                     var remaining = GetListeningProcessIdsForPort(uri.Port);
                     if (remaining.Count > 0)
                     {
-                        if (!quiet)
+                        string message = $"Port {uri.Port} is already in use (PID: {string.Join(", ", remaining)}). " +
+                            "Connect to the existing MCP server or choose a different port for this project.";
+                        if (quiet)
                         {
-                            EditorUtility.DisplayDialog(
-                                "Port In Use",
-                                $"Cannot start the local HTTP server because port {uri.Port} is already in use by PID(s): " +
-                                $"{string.Join(", ", remaining)}\n\n" +
-                                $"{ProductInfo.ProductName} will not terminate unrelated processes. Stop the owning process manually or change the HTTP URL.",
-                                "OK");
+                            McpLog.Warn(message);
+                        }
+                        else
+                        {
+                            EditorUtility.DisplayDialog("Port In Use", message, "OK");
                         }
                         return false;
                     }
@@ -381,38 +379,28 @@ namespace MCPForUnity.Editor.Services
         }
 
         /// <summary>
-        /// Stop the local HTTP server by finding the process listening on the configured port
+        /// Stop the project-owned local HTTP server on the configured port.
         /// </summary>
         public bool StopLocalHttpServer()
         {
-            return StopLocalHttpServerInternal(quiet: false);
+            string url = HttpEndpointUtility.GetLocalBaseUrl();
+            return IsLocalUrl(url)
+                && Uri.TryCreate(url, UriKind.Absolute, out var uri)
+                && StopLocalHttpServerInternal(quiet: false, expectedPort: uri.Port);
         }
 
         public bool StopManagedLocalHttpServer()
         {
-            if (!TryGetLocalHttpServerHandshake(out var pidFilePath, out _))
-            {
-                return false;
-            }
+            return StopLocalHttpServerInternal(quiet: true);
+        }
 
-            int port = 0;
-            if (!TryGetPortFromPidFilePath(pidFilePath, out port) || port <= 0)
-            {
-                string baseUrl = HttpEndpointUtility.GetLocalBaseUrl();
-                if (IsLocalUrl(baseUrl)
-                    && Uri.TryCreate(baseUrl, UriKind.Absolute, out var uri)
-                    && uri.Port > 0)
-                {
-                    port = uri.Port;
-                }
-            }
-
-            if (port <= 0)
-            {
-                return false;
-            }
-
-            return StopLocalHttpServerInternal(quiet: true, portOverride: port, allowNonLocalUrl: true);
+        public bool HasManagedLocalHttpServerOnConfiguredPort()
+        {
+            return Uri.TryCreate(HttpEndpointUtility.GetLocalBaseUrl(), UriKind.Absolute, out var uri)
+                && TryGetLocalHttpServerHandshake(out var pidFilePath, out _)
+                && TryGetPortFromPidFilePath(pidFilePath, out int port)
+                && port == uri.Port
+                && TryReadPidFromPidFile(pidFilePath, out _);
         }
 
         public bool IsLocalHttpServerRunning()
@@ -593,297 +581,51 @@ namespace MCPForUnity.Editor.Services
             hosts.Add(candidate);
         }
 
-        private bool StopLocalHttpServerInternal(bool quiet, int? portOverride = null, bool allowNonLocalUrl = false)
+        private bool StopLocalHttpServerInternal(bool quiet, int? expectedPort = null)
         {
-            string httpUrl = HttpEndpointUtility.GetLocalBaseUrl();
-            if (!allowNonLocalUrl && !IsLocalUrl(httpUrl))
-            {
-                if (!quiet)
-                {
-                    McpLog.Warn("Cannot stop server: URL is not local.");
-                }
-                return false;
-            }
-
             try
             {
-                int port = 0;
-                if (portOverride.HasValue)
-                {
-                    port = portOverride.Value;
-                }
-                else
-                {
-                    var uri = new Uri(httpUrl);
-                    port = uri.Port;
-                }
-
-                if (port <= 0)
+                // A listener on the selected port is not proof of ownership. Only stop the
+                // process identified by this project's launch record and its unique token.
+                if (!TryGetLocalHttpServerHandshake(out var pidFilePath, out var instanceToken)
+                    || !TryGetPortFromPidFilePath(pidFilePath, out int port)
+                    || (expectedPort.HasValue && port != expectedPort.Value)
+                    || !TryReadPidFromPidFile(pidFilePath, out int pid)
+                    || pid <= 0 || pid == GetCurrentProcessIdSafe())
                 {
                     if (!quiet)
-                    {
-                        McpLog.Warn("Cannot stop server: Invalid port.");
-                    }
+                        McpLog.Warn("This project has no matching server launch record. Stop an external server where it was started.");
                     return false;
                 }
 
-                // Guardrails:
-                // - Never terminate the Unity Editor process.
-                // - Only terminate processes that look like the MCP server (uv/uvx/python running mcp-for-unity).
-                // This prevents accidental termination of unrelated services (including Unity itself).
-                int unityPid = GetCurrentProcessIdSafe();
-                bool stoppedAny = false;
-
-                // Preferred deterministic stop path: if we have a pidfile+token from a Unity-managed launch,
-                // validate and terminate exactly that PID.
-                if (TryGetLocalHttpServerHandshake(out var pidFilePath, out var instanceToken))
+                if (!GetListeningProcessIdsForPort(port).Contains(pid)
+                    || !TryProcessCommandLineContainsInstanceToken(pid, instanceToken, out bool tokenMatches)
+                    || !tokenMatches)
                 {
-                    // Prefer deterministic stop when Unity started the server (pidfile+token).
-                    // If the pidfile isn't available yet (fast quit after start), we can optionally fall back
-                    // to port-based heuristics when a port override was supplied (managed-stop path).
-                    if (!TryReadPidFromPidFile(pidFilePath, out var pidFromFile) || pidFromFile <= 0)
-                    {
-                        if (!portOverride.HasValue)
-                        {
-                            if (!quiet)
-                            {
-                                McpLog.Warn(
-                                    $"Cannot stop local HTTP server on port {port}: pidfile not available yet at '{pidFilePath}'. " +
-                                    "If you just started the server, wait a moment and try again.");
-                            }
-                            return false;
-                        }
-
-                        // Managed-stop fallback: proceed with port-based heuristics below.
-                        // We intentionally do NOT clear handshake state here; it will be cleared if we successfully
-                        // stop a server process and/or the port is freed.
-                    }
-                    else
-                    {
-                        // Never kill Unity/Hub.
-                        if (unityPid > 0 && pidFromFile == unityPid)
-                        {
-                            if (!quiet)
-                            {
-                                McpLog.Warn($"Refusing to stop port {port}: pidfile PID {pidFromFile} is the Unity Editor process.");
-                            }
-                        }
-                        else
-                        {
-                            var listeners = GetListeningProcessIdsForPort(port);
-                            if (listeners.Count == 0)
-                            {
-                                // Nothing is listening anymore; clear stale handshake state.
-                                try { DeletePidFile(pidFilePath); } catch { }
-                                ClearLocalServerPidTracking();
-                                if (!quiet)
-                                {
-                                    McpLog.Info($"No process found listening on port {port}");
-                                }
-                                return false;
-                            }
-                            bool pidIsListener = listeners.Contains(pidFromFile);
-                            bool tokenQueryOk = TryProcessCommandLineContainsInstanceToken(pidFromFile, instanceToken, out bool tokenMatches);
-                            bool allowKill;
-                            if (tokenQueryOk)
-                            {
-                                allowKill = tokenMatches;
-                            }
-                            else
-                            {
-                                // If token validation is unavailable (e.g. Windows CIM permission issues),
-                                // fall back to a stricter heuristic: only allow stop if the PID still looks like our server.
-                                allowKill = LooksLikeMcpServerProcess(pidFromFile);
-                            }
-
-                            if (pidIsListener && allowKill)
-                            {
-                                if (TerminateProcess(pidFromFile))
-                                {
-                                    stoppedAny = true;
-                                    try { DeletePidFile(pidFilePath); } catch { }
-                                    ClearLocalServerPidTracking();
-                                    if (!quiet)
-                                    {
-                                        McpLog.Info($"Stopped local HTTP server on port {port} (PID: {pidFromFile})");
-                                    }
-                                    return true;
-                                }
-                                if (!quiet)
-                                {
-                                    McpLog.Warn($"Failed to terminate local HTTP server on port {port} (PID: {pidFromFile}).");
-                                }
-                                return false;
-                            }
-
-                            // If the pidfile PID is no longer the active listener, treat handshake state as stale
-                            // and continue with guarded port-based heuristics below.
-                            if (!pidIsListener)
-                            {
-                                if (!quiet)
-                                {
-                                    McpLog.Warn(
-                                        $"Stale pidfile for port {port}: pidfile PID {pidFromFile} is not the current listener " +
-                                        $"(tokenMatch={tokenMatches}, tokenQueryOk={tokenQueryOk}). Falling back to guarded port heuristics.");
-                                }
-                                try { DeletePidFile(pidFilePath); } catch { }
-                                ClearLocalServerPidTracking();
-                            }
-                            else
-                            {
-                                // PID still owns the listener, but identity validation failed.
-                                // Fail closed to avoid terminating unrelated processes.
-                                if (!quiet)
-                                {
-                                    McpLog.Warn(
-                                        $"Refusing to stop port {port}: pidfile PID {pidFromFile} failed validation " +
-                                        $"(listener={pidIsListener}, tokenMatch={tokenMatches}, tokenQueryOk={tokenQueryOk}).");
-                                }
-                                return false;
-                            }
-                        }
-                    }
-                }
-
-                var pids = GetListeningProcessIdsForPort(port);
-                if (pids.Count == 0)
-                {
-                    if (stoppedAny)
-                    {
-                        // We stopped what Unity started; the port is now free.
-                        if (!quiet)
-                        {
-                            McpLog.Info($"Stopped local HTTP server on port {port}");
-                        }
-                        ClearLocalServerPidTracking();
-                        return true;
-                    }
-
                     if (!quiet)
-                    {
-                        McpLog.Info($"No process found listening on port {port}");
-                    }
-                    ClearLocalServerPidTracking();
+                        McpLog.Warn($"Cannot verify that PID {pid} on port {port} belongs to this project. No process was stopped.");
                     return false;
                 }
 
-                // Prefer killing the PID that we previously observed binding this port (if still valid).
-                if (TryGetStoredLocalServerPid(port, out int storedPid))
+                if (!TerminateProcess(pid))
                 {
-                    if (pids.Contains(storedPid))
-                    {
-                        string expectedHash = string.Empty;
-                        expectedHash = GetStoredArgsHash();
-
-                        // Prefer a fingerprint match (reduces PID reuse risk). If missing (older installs),
-                        // fall back to a looser check to avoid leaving orphaned servers after domain reload.
-                        if (TryGetUnixProcessArgs(storedPid, out var storedArgsLowerNow))
-                        {
-                            // Never kill Unity/Hub.
-                            // Note: "mcp-for-unity" includes "unity", so detect MCP indicators first.
-                            bool storedMentionsMcp = storedArgsLowerNow.Contains("mcp-for-unity")
-                                                     || storedArgsLowerNow.Contains("mcp_for_unity")
-                                                     || storedArgsLowerNow.Contains("mcpforunity");
-                            if (storedArgsLowerNow.Contains("unityhub")
-                                || storedArgsLowerNow.Contains("unity hub")
-                                || (storedArgsLowerNow.Contains("unity") && !storedMentionsMcp))
-                            {
-                                if (!quiet)
-                                {
-                                    McpLog.Warn($"Refusing to stop port {port}: stored PID {storedPid} appears to be a Unity process.");
-                                }
-                            }
-                            else
-                            {
-                                bool allowKill = false;
-                                if (!string.IsNullOrEmpty(expectedHash))
-                                {
-                                    allowKill = string.Equals(expectedHash, ComputeShortHash(storedArgsLowerNow), StringComparison.OrdinalIgnoreCase);
-                                }
-                                else
-                                {
-                                    // Older versions didn't store a fingerprint; accept common server indicators.
-                                    allowKill = storedArgsLowerNow.Contains("uvicorn")
-                                                || storedArgsLowerNow.Contains("fastmcp")
-                                                || storedArgsLowerNow.Contains("mcpforunity")
-                                                || storedArgsLowerNow.Contains("mcp-for-unity")
-                                                || storedArgsLowerNow.Contains("mcp_for_unity")
-                                                || storedArgsLowerNow.Contains("uvx")
-                                                || storedArgsLowerNow.Contains("python");
-                                }
-
-                                if (allowKill && TerminateProcess(storedPid))
-                                {
-                                    if (!quiet)
-                                    {
-                                        McpLog.Info($"Stopped local HTTP server on port {port} (PID: {storedPid})");
-                                    }
-                                    stoppedAny = true;
-                                    ClearLocalServerPidTracking();
-                                    // Refresh the PID list to avoid double-work.
-                                    pids = GetListeningProcessIdsForPort(port);
-                                }
-                                else if (!allowKill && !quiet)
-                                {
-                                    McpLog.Warn($"Refusing to stop port {port}: stored PID {storedPid} did not match expected server fingerprint.");
-                                }
-                            }
-                        }
-                    }
-                    else
-                    {
-                        // Stale PID (no longer listening). Clear.
-                        ClearLocalServerPidTracking();
-                    }
+                    if (!quiet)
+                        McpLog.Warn($"Failed to stop local HTTP server on port {port} (PID: {pid}).");
+                    return false;
                 }
 
-                foreach (var pid in pids)
-                {
-                    if (pid <= 0) continue;
-                    if (unityPid > 0 && pid == unityPid)
-                    {
-                        if (!quiet)
-                        {
-                            McpLog.Warn($"Refusing to stop port {port}: owning PID appears to be the Unity Editor process (PID {pid}).");
-                        }
-                        continue;
-                    }
-
-                    if (!LooksLikeMcpServerProcess(pid))
-                    {
-                        if (!quiet)
-                        {
-                            McpLog.Warn($"Refusing to stop port {port}: owning PID {pid} does not look like mcp-for-unity.");
-                        }
-                        continue;
-                    }
-
-                    if (TerminateProcess(pid))
-                    {
-                        McpLog.Info($"Stopped local HTTP server on port {port} (PID: {pid})");
-                        stoppedAny = true;
-                    }
-                    else
-                    {
-                        if (!quiet)
-                        {
-                            McpLog.Warn($"Failed to stop process PID {pid} on port {port}");
-                        }
-                    }
-                }
-
-                if (stoppedAny)
-                {
-                    ClearLocalServerPidTracking();
-                }
-                return stoppedAny;
+                DeletePidFile(pidFilePath);
+                ClearLocalServerPidTracking();
+                _lastLaunchedProcess?.Dispose();
+                _lastLaunchedProcess = null;
+                if (!quiet)
+                    McpLog.Info($"Stopped local HTTP server on port {port} (PID: {pid}).");
+                return true;
             }
             catch (Exception ex)
             {
                 if (!quiet)
-                {
                     McpLog.Error($"Failed to stop server: {ex.Message}");
-                }
                 return false;
             }
         }

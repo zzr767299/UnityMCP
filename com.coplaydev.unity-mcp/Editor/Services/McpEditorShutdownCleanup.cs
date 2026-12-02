@@ -23,9 +23,8 @@ namespace MCPForUnity.Editor.Services
             EditorApplication.quitting += OnEditorQuitting;
         }
 
-        // A -batchmode/CI instance resolves the interactive editor's server via the global
-        // pidfile+port handshake, so cleanup there would stop another user's server. Mirror the
-        // sibling guards (HttpAutoStartHandler, StdioBridgeHost): skip in batch unless opted in.
+        // Batch editors do not normally host MCP. Keep the same opt-in as HTTP auto-start
+        // and the stdio bridge so auxiliary Unity processes do not run cleanup by default.
         internal static bool ShouldRunCleanup() =>
             ShouldRunCleanup(Application.isBatchMode, Environment.GetEnvironmentVariable("UNITY_MCP_ALLOW_BATCH"));
 

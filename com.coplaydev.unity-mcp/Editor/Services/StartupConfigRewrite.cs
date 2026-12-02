@@ -36,6 +36,7 @@ namespace MCPForUnity.Editor.Services
             SessionState.SetBool(SESSION_GUARD_KEY, true);
 
             if (!EditorPrefs.GetBool(EditorPrefKeys.AutoRegisterEnabled, true)) return;
+            if (!ClientConfigurationService.AllowsAutomaticClientRewrite()) return;
 
             int rewrote = 0;
             foreach (var c in McpClientRegistry.All)

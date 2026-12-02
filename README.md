@@ -1,6 +1,6 @@
 # UnityMCP — MCP for Unity
 
-> `com.coplaydev.unity-mcp` **10.3.0** · Unity **2021.3+** · 协议 **MCP** · 许可 **Apache-2.0**
+> `com.coplaydev.unity-mcp` **10.3.1** · Unity **2021.3+** · 协议 **MCP** · 许可 **Apache-2.0**
 
 把 AI 助手（Claude Code、Cursor、VS Code、Windsurf、ZCode、DeepSeek Harness 等）通过 **MCP（Model Context Protocol）** 接入 Unity 编辑器：让 AI 客户端直接创建对象、改组件、写脚本、跑测试、截屏、管理资源，而不只是"把代码贴给你"。
 
@@ -9,7 +9,7 @@
 | 项目 | 值 |
 | --- | --- |
 | 包名 | `com.coplaydev.unity-mcp` |
-| 版本 | `10.3.0` |
+| 版本 | `10.3.1` |
 | 最低 Unity | `2021.3` |
 | 服务器 | Python 包 `mcpforunityserver`（由 `uvx` 拉起） |
 | 默认端点 | `http://127.0.0.1:8080/mcp`（本机 HTTP） |
@@ -232,7 +232,7 @@ Unity 打开并已启动 HTTP 服务器时使用：
 说明：
 
 - 两个键都可省略：`enabled` 默认 `true`，`timeoutMs` 由配置器写为 `60000`。冷启动 `uvx` 首次下载依赖可能较慢，30 秒默认超时容易在工具枚举阶段失败。
-- `args` 里的版本号跟随包版本；也可把 `--from` 换成 git 源或本地路径（见窗口 **Advanced Settings** 的服务器源覆盖）。
+- `args` 里的版本号跟随 `package.json` 的 `mcpServerVersion`；也可把 `--from` 换成 git 源或本地路径（见窗口 **Advanced Settings** 的服务器源覆盖）。
 - 写完后重启 ZCode，再在 `Settings > MCP` 中确认服务器已出现。
 
 ---
@@ -290,6 +290,27 @@ DSH 没有 MCP 设置页：服务器是 profile 插件树里的一行，来自�
 | **HTTP Local**（默认） | Unity Editor 内 | `http://127.0.0.1:8080/mcp` | 本机开发；编辑器关闭时工具不可用 |
 | **HTTP Remote** | 独立主机 | `http://<host>:8080/mcp` | 局域网/远程，需 API Key |
 | **stdio** | MCP 客户端 | 无网络监听 | 客户端自行拉起服务器；仍需 Unity 打开 |
+
+#### 多个 Unity 项目使用独立的本机端口
+
+安装带项目隔离修复的插件后，`HTTP Local` 的 URL 和 **Auto-Start Server on Editor Load** 都会按项目目录保存在本机。首次读取时沿用旧设置，之后在一个项目里保存的值不会改动其他项目。因此刚升级时两个项目仍可能显示 `8080`，需要为其中一个手动选用空闲端口。
+
+1. 在要改端口的项目里，若已连接，先点 **Disconnect**；若该项目自己启动了旧端口的服务，再点 **Stop Server**。
+2. 将两个项目分别设为 `http://127.0.0.1:8080` 和 `http://127.0.0.1:8081`，按 Enter 保存，在各自的项目中启动服务。若显示 **Port In Use**，说明该端口已有监听：选另一个空闲端口，或点击 **Connect** 复用已确认是 MCP 的服务。插件只会停止它在当前项目中启动且身份验证通过的服务。升级前启动的旧服务需要从原编辑器或启动它的终端停止。
+3. 在同一个 AI 客户端中，给两个端口配置不同的服务名，并使用带 `/mcp` 的地址。HTTP Local 下插件的状态检查不会自动改写客户端条目；显式点击 **Configure** / **Configure All Detected Clients** 仍会写入客户端的默认 `unityMCP` 条目。手工配置多项目时，用不同的名字替换原有的默认条目，以免同一个项目重复注册。
+
+例如，Antigravity 2.0 可在 `~/.gemini/config/mcp_config.json` 的 `mcpServers` 内合并这两个条目（保留其他已配置的服务）：
+
+```json
+{
+  "mcpServers": {
+    "unity_project_a": { "serverUrl": "http://127.0.0.1:8080/mcp", "disabled": false },
+    "unity_project_b": { "serverUrl": "http://127.0.0.1:8081/mcp", "disabled": false }
+  }
+}
+```
+
+Codex 可在 `~/.codex/config.toml` 中用两个不同的 `[mcp_servers.<名称>]`，每个条目下填写相应的 `url`。连接后可分别查询两个端口的 `/api/instances` 验证对应项目。
 
 安全相关：
 
@@ -394,8 +415,8 @@ git push origin master          # GitHub 镜像（master）
 ## 版本与来源
 
 - 上游项目：[CoplayDev/unity-mcp](https://github.com/CoplayDev/unity-mcp)
-- 本仓库内容对应上游包 `com.coplaydev.unity-mcp` **v10.3.0**
-- 服务器实现（Python）由 PyPI 包 `mcpforunityserver==10.3.0` 提供，可执行入口 `mcp-for-unity`
+- 本仓库的 Unity 包 **v10.3.1** 基于上游 **v10.3.0**，新增按项目保存本机 HTTP 地址和隔离服务进程。
+- Python 服务继续使用 PyPI 包 `mcpforunityserver==10.3.0`，可执行入口为 `mcp-for-unity`。默认版本由 `package.json` 的 `mcpServerVersion` 指定，与 Unity 包版本独立。
 
 ## 许可证
 
@@ -405,7 +426,7 @@ git push origin master          # GitHub 镜像（master）
 
 ## English
 
-A packaged copy of [CoplayDev/unity-mcp](https://github.com/CoplayDev/unity-mcp) (**MCP for Unity** v10.3.0) — a bridge that connects MCP-capable AI clients to the Unity Editor so they can create objects, edit components, write and validate scripts, run tests, take screenshots and manage assets.
+This **v10.3.1** Unity package is based on [CoplayDev/unity-mcp](https://github.com/CoplayDev/unity-mcp) v10.3.0. It isolates local HTTP endpoints and server ownership by Unity project and continues to use the upstream Python server v10.3.0.
 
 The package exposes **36 tools** and **19 resources** over either local HTTP (`http://127.0.0.1:8080/mcp`) or stdio, and ships **29 client configurators** that are auto-discovered at runtime.
 

@@ -32,6 +32,8 @@ namespace MCPForUnity.Editor.Migrations
         {
             EditorApplication.delayCall -= RunMigrationIfNeeded;
 
+            if (!ClientConfigurationService.AllowsAutomaticClientRewrite()) return;
+
             string currentVersion = AssetPathUtility.GetPackageVersion();
             if (string.IsNullOrEmpty(currentVersion) || string.Equals(currentVersion, "unknown", StringComparison.OrdinalIgnoreCase))
             {

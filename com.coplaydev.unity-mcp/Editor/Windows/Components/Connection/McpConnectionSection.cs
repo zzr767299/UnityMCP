@@ -313,11 +313,19 @@ namespace MCPForUnity.Editor.Windows.Components.Connection
                 return;
             }
 
+            if (IsLocalUrlLocked())
+            {
+                httpUrlField.SetValueWithoutNotify(HttpEndpointUtility.GetLocalBaseUrl());
+                return;
+            }
+
             HttpEndpointUtility.SaveBaseUrl(httpUrlField.text);
             // Update displayed value to normalized form without re-triggering callbacks/caret jumps.
             httpUrlField.SetValueWithoutNotify(HttpEndpointUtility.GetBaseUrl());
             // Invalidate cached login URL so it is re-fetched for the new base URL.
             cachedLoginUrl = null;
+            lastLocalServerRunningPollTime = double.NegativeInfinity;
+            consecutiveServerDownPolls = 0;
             OnManualConfigUpdateRequested?.Invoke();
             RefreshHttpUi();
         }
@@ -595,6 +603,14 @@ namespace MCPForUnity.Editor.Windows.Components.Connection
             return transportDropdown != null && (TransportProtocol)transportDropdown.value == TransportProtocol.HTTPLocal;
         }
 
+        private bool IsLocalUrlLocked()
+        {
+            return IsHttpLocalSelected()
+                && (httpServerToggleInProgress || connectionToggleInProgress || MCPServiceLocator.Bridge.IsRunning
+                    || MCPServiceLocator.Server.IsManagedServerLaunchProcessAlive()
+                    || (lastLocalServerRunning && MCPServiceLocator.Server.HasManagedLocalHttpServerOnConfiguredPort()));
+        }
+
         private bool TryGetLocalHttpLaunchPolicy(out string localBaseUrl, out string localUrlError)
         {
             localBaseUrl = HttpEndpointUtility.GetLocalBaseUrl();
@@ -649,9 +665,8 @@ namespace MCPForUnity.Editor.Windows.Components.Connection
                 localServerRunning = lastLocalServerRunning;
             }
 
-            // Server button only controls server lifecycle (Start/Stop Server).
-            // Session lifecycle is handled by the separate connectionToggleButton.
-            bool shouldShowStop = localServerRunning;
+            bool shouldShowStop = localServerRunning && MCPServiceLocator.Server.HasManagedLocalHttpServerOnConfiguredPort();
+            bool externalListener = localServerRunning && !shouldShowStop;
             // While we are launching+connecting and the server isn't up yet, show a transient "Starting…" label.
             if (httpServerToggleInProgress && !localServerRunning)
             {
@@ -659,18 +674,30 @@ namespace MCPForUnity.Editor.Windows.Components.Connection
             }
             else
             {
-                startHttpServerButton.text = shouldShowStop ? "Stop Server" : "Start Server";
+                startHttpServerButton.text = shouldShowStop ? "Stop Server" : externalListener ? "Port In Use" : "Start Server";
             }
             // Note: Server logs may contain transient HTTP 400s on /mcp during startup probing and
             // CancelledError stack traces on shutdown when streaming requests are cancelled; this is expected.
-            startHttpServerButton.EnableInClassList("server-running", localServerRunning);
+            startHttpServerButton.EnableInClassList("server-running", shouldShowStop);
             startHttpServerButton.SetEnabled(
-                !httpServerToggleInProgress && (shouldShowStop || canStartLocalServer));
-            startHttpServerButton.tooltip = httpLocalSelected
+                !httpServerToggleInProgress && !externalListener && (shouldShowStop || canStartLocalServer));
+            startHttpServerButton.tooltip = externalListener
+                ? "This port has a listener that this project did not start. Connect to share it or choose a different port."
+                : httpLocalSelected
                 ? (canStartLocalServer
                     ? string.Empty
                     : localUrlError ?? $"HTTP Local requires a loopback URL ({HttpEndpointUtility.GetHttpLocalHostRequirementText()}).")
                 : string.Empty;
+            if (httpUrlField != null)
+            {
+                bool urlLocked = IsLocalUrlLocked();
+                httpUrlField.isReadOnly = urlLocked;
+                httpUrlField.tooltip = httpLocalSelected
+                    ? (urlLocked
+                        ? "Disconnect and stop this project's server before changing its HTTP URL."
+                        : "Saved for this Unity project. Choose a distinct port to run a separate server.")
+                    : string.Empty;
+            }
         }
 
         private void RefreshHttpUi()
@@ -697,6 +724,12 @@ namespace MCPForUnity.Editor.Windows.Components.Connection
 
                 if (serverRunning)
                 {
+                    if (!MCPServiceLocator.Server.HasManagedLocalHttpServerOnConfiguredPort())
+                    {
+                        McpLog.Warn("This project did not start the listener on this port. Use Connect to share it or choose a different port.");
+                        return;
+                    }
+
                     // Stop Server: end session first (if active), then stop the server.
                     if (bridgeService.IsRunning)
                     {

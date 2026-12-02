@@ -226,15 +226,19 @@ namespace MCPForUnity.Editor.Helpers
                 return resolved;
             }
 
-            // Default to PyPI package (avoids Windows long path issues with git clone)
-            string version = GetPackageVersion();
-            if (version == "unknown")
+            // Fork releases can update the Unity editor package without publishing a new Python server.
+            var packageJson = GetPackageJson();
+            string version = packageJson?["mcpServerVersion"]?.ToString();
+            if (string.IsNullOrWhiteSpace(version))
+                version = packageJson?["version"]?.ToString();
+
+            if (string.IsNullOrWhiteSpace(version) || version == "unknown")
             {
                 // Fall back to latest PyPI version so configs remain valid in test scenarios
                 return "mcpforunityserver";
             }
 
-            // Package.json uses semver prerelease tags (e.g., 9.4.5-beta.1) that are not valid
+            // An upstream Unity package may use semver prerelease tags (e.g., 9.4.5-beta.1) that are not valid
             // PEP 440 pins for uvx. Use the beta prerelease range instead of a pinned prerelease.
             if (IsSemVerPreRelease(version))
             {
