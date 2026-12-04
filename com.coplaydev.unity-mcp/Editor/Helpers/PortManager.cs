@@ -41,6 +41,22 @@ namespace MCPForUnity.Editor.Helpers
         /// <returns>Port number to use</returns>
         public static int GetPortWithFallback()
         {
+            try
+            {
+                string envPort = Environment.GetEnvironmentVariable("UNITY_MCP_STDIO_PORT");
+                if (!string.IsNullOrWhiteSpace(envPort)
+                    && int.TryParse(envPort.Trim(), out int parsedPort)
+                    && parsedPort > 0
+                    && parsedPort <= 65535)
+                {
+                    return parsedPort;
+                }
+            }
+            catch
+            {
+                // Fall through to stored/default port.
+            }
+
             var storedConfig = GetStoredPortConfig();
             if (storedConfig != null &&
                 storedConfig.unity_port > 0 &&

@@ -1,10 +1,12 @@
 using System;
+using System.Threading.Tasks;
 using MCPForUnity.Editor.Helpers;
 using MCPForUnity.Editor.Services;
 using Newtonsoft.Json.Linq;
 using UnityEditor;
 using UnityEditorInternal; // Required for tag management
 using UnityEngine;
+using UnityEngine.SceneManagement;
 
 namespace MCPForUnity.Editor.Tools
 {
@@ -24,7 +26,7 @@ namespace MCPForUnity.Editor.Tools
         /// <summary>
         /// Main handler for editor management actions.
         /// </summary>
-        public static object HandleCommand(JObject @params)
+        public static async Task<object> HandleCommand(JObject @params)
         {
             // Step 1: Null parameter guard (consistent across all tools)
             if (@params == null)
@@ -51,19 +53,7 @@ namespace MCPForUnity.Editor.Tools
             {
                 // Play Mode Control
                 case "play":
-                    try
-                    {
-                        if (!EditorApplication.isPlaying)
-                        {
-                            EditorApplication.isPlaying = true;
-                            return new SuccessResponse("Entered play mode.");
-                        }
-                        return new SuccessResponse("Already in play mode.");
-                    }
-                    catch (Exception e)
-                    {
-                        return new ErrorResponse($"Error entering play mode: {e.Message}");
-                    }
+                    return HandlePlay(p);
                 case "pause":
                     try
                     {
@@ -81,19 +71,24 @@ namespace MCPForUnity.Editor.Tools
                         return new ErrorResponse($"Error pausing/resuming game: {e.Message}");
                     }
                 case "stop":
-                    try
-                    {
-                        if (EditorApplication.isPlaying)
-                        {
-                            EditorApplication.isPlaying = false;
-                            return new SuccessResponse("Exited play mode.");
-                        }
-                        return new SuccessResponse("Already stopped (not in play mode).");
-                    }
-                    catch (Exception e)
-                    {
-                        return new ErrorResponse($"Error stopping play mode: {e.Message}");
-                    }
+                    return HandleStop();
+
+                // Background Tick & Play State Verification
+                case "autotick":
+                case "set_autotick":
+                    return HandleAutoTick(p);
+                case "play_state":
+                    return GetPlayState();
+                case "wait_frames":
+                {
+                    int frames = p.GetInt("frames") ?? p.GetInt("count") ?? p.GetInt("minFrames") ?? 1;
+                    float? timeoutMs = p.GetFloat("timeoutMs");
+                    float timeoutSeconds = p.GetFloat("timeoutSeconds")
+                        ?? (timeoutMs.HasValue ? timeoutMs.Value / 1000f : (float?)null)
+                        ?? 10.0f;
+                    bool requirePlaying = p.GetBool("requirePlaying", true);
+                    return await WaitForFramesAsync(frames, timeoutSeconds, requirePlaying).ConfigureAwait(true);
+                }
 
                 // Tool Control
                 case "set_active_tool":
@@ -171,9 +166,380 @@ namespace MCPForUnity.Editor.Tools
 
                 default:
                     return new ErrorResponse(
-                        $"Unknown action: '{action}'. Supported actions: play, pause, stop, set_active_tool, add_tag, remove_tag, add_layer, remove_layer, deploy_package, restore_package, undo, redo. For prefab editing (open/save/close prefab stage), use manage_prefabs. Use MCP resources for reading editor state, project info, tags, layers, selection, windows, prefab stage, and active tool."
+                        $"Unknown action: '{action}'. Supported actions: play, pause, stop, autotick, play_state, wait_frames, set_active_tool, add_tag, remove_tag, add_layer, remove_layer, deploy_package, restore_package, undo, redo. For prefab editing (open/save/close prefab stage), use manage_prefabs. Use MCP resources for reading editor state, project info, tags, layers, selection, windows, prefab stage, and active tool."
                     );
             }
+        }
+
+        // --- Play Mode, AutoTick & Verification Methods ---
+
+        private static object HandlePlay(ToolParams p)
+        {
+            try
+            {
+                bool enableRunInBackground = p.GetBool("runInBackground", true);
+                if (!EditorApplication.isPlaying)
+                {
+                    if (EditorStateCache.GetActualIsCompiling())
+                    {
+                        return new ErrorResponse("Cannot enter play mode while scripts are compiling.");
+                    }
+
+                    bool? previousRunInBg = null;
+                    bool effectiveRunInBg = Application.runInBackground;
+                    if (enableRunInBackground)
+                    {
+                        var (prev, current) = EditorAutoTickService.EnableTemporaryRunInBackground();
+                        previousRunInBg = prev;
+                        effectiveRunInBg = current;
+                    }
+                    else
+                    {
+                        EditorAutoTickService.ClearTemporaryRunInBackgroundFlag();
+                    }
+
+                    EditorApplication.isPlaying = true;
+                    try { EditorApplication.QueuePlayerLoopUpdate(); } catch { }
+
+                    return new SuccessResponse("Entered play mode.", new
+                    {
+                        isPlaying = EditorApplication.isPlaying,
+                        isPlayingOrWillChangePlaymode = EditorApplication.isPlayingOrWillChangePlaymode,
+                        runInBackground = effectiveRunInBg,
+                        runInBackgroundOverridden = EditorAutoTickService.IsRunInBackgroundOverridden,
+                        previousRunInBackground = previousRunInBg
+                    });
+                }
+
+                if (enableRunInBackground)
+                {
+                    EditorAutoTickService.EnableTemporaryRunInBackground();
+                }
+
+                return new SuccessResponse("Already in play mode.", new
+                {
+                    isPlaying = true,
+                    isPlayingOrWillChangePlaymode = EditorApplication.isPlayingOrWillChangePlaymode,
+                    runInBackground = Application.runInBackground,
+                    runInBackgroundOverridden = EditorAutoTickService.IsRunInBackgroundOverridden,
+                    previousRunInBackground = EditorAutoTickService.PreviousRunInBackground
+                });
+            }
+            catch (Exception e)
+            {
+                return new ErrorResponse($"Error entering play mode: {e.Message}");
+            }
+        }
+
+        private static object HandleStop()
+        {
+            try
+            {
+                if (EditorApplication.isPlaying || EditorApplication.isPlayingOrWillChangePlaymode)
+                {
+                    bool wasOverridden = EditorAutoTickService.IsRunInBackgroundOverridden;
+                    bool? prevRunInBg = EditorAutoTickService.PreviousRunInBackground;
+                    EditorApplication.isPlaying = false;
+                    try { EditorApplication.QueuePlayerLoopUpdate(); } catch { }
+
+                    return new SuccessResponse("Exited play mode.", new
+                    {
+                        isPlaying = EditorApplication.isPlaying,
+                        isPlayingOrWillChangePlaymode = EditorApplication.isPlayingOrWillChangePlaymode,
+                        runInBackground = prevRunInBg ?? Application.runInBackground,
+                        runInBackgroundRestored = wasOverridden,
+                        previousRunInBackground = prevRunInBg
+                    });
+                }
+
+                var (wasRestored, currentBg) = EditorAutoTickService.RestoreRunInBackgroundIfOverridden();
+                return new SuccessResponse("Already stopped (not in play mode).", new
+                {
+                    isPlaying = false,
+                    isPlayingOrWillChangePlaymode = false,
+                    runInBackground = currentBg,
+                    runInBackgroundRestored = wasRestored
+                });
+            }
+            catch (Exception e)
+            {
+                return new ErrorResponse($"Error stopping play mode: {e.Message}");
+            }
+        }
+
+        private static object HandleAutoTick(ToolParams p)
+        {
+            try
+            {
+                bool enable = p.Has("enable")
+                    ? p.GetBool("enable", true)
+                    : p.GetBool("enabled", true);
+                int intervalMs = p.GetInt("intervalMs") ?? EditorAutoTickService.DefaultIntervalMs;
+                bool persist = p.GetBool("persist", true);
+
+                EditorAutoTickService.SetAutoTick(enable, intervalMs, persist);
+
+                string message = EditorAutoTickService.IsEnabled
+                    ? $"Autotick enabled (interval={EditorAutoTickService.IntervalMs}ms, persist={EditorAutoTickService.Persist})."
+                    : "Autotick disabled.";
+
+                return new SuccessResponse(message, new
+                {
+                    enabled = EditorAutoTickService.IsEnabled,
+                    intervalMs = EditorAutoTickService.IntervalMs,
+                    persist = EditorAutoTickService.Persist,
+                    pumpCount = EditorAutoTickService.PumpCount,
+                    isPlaying = EditorApplication.isPlaying,
+                    isFocused = InternalEditorUtility.isApplicationActive,
+                    runInBackground = Application.runInBackground
+                });
+            }
+            catch (Exception e)
+            {
+                return new ErrorResponse($"Error configuring autotick: {e.Message}");
+            }
+        }
+
+        private static object GetPlayState()
+        {
+            try
+            {
+                var activeScene = SceneManager.GetActiveScene();
+                return new SuccessResponse("Retrieved play state.", new
+                {
+                    isPlaying = EditorApplication.isPlaying,
+                    isPaused = EditorApplication.isPaused,
+                    isPlayingOrWillChangePlaymode = EditorApplication.isPlayingOrWillChangePlaymode,
+                    isCompiling = EditorStateCache.GetActualIsCompiling(),
+                    isUpdating = EditorApplication.isUpdating,
+                    isFocused = InternalEditorUtility.isApplicationActive,
+                    frameCount = Time.frameCount,
+                    time = Time.time,
+                    realtimeSinceStartup = Time.realtimeSinceStartup,
+                    timeScale = Time.timeScale,
+                    runInBackground = Application.runInBackground,
+                    runInBackgroundOverridden = EditorAutoTickService.IsRunInBackgroundOverridden,
+                    previousRunInBackground = EditorAutoTickService.PreviousRunInBackground,
+                    autotickEnabled = EditorAutoTickService.IsEnabled,
+                    autotickIntervalMs = EditorAutoTickService.IntervalMs,
+                    autotickPersist = EditorAutoTickService.Persist,
+                    autotickPumpCount = EditorAutoTickService.PumpCount,
+                    activeScene = new
+                    {
+                        name = activeScene.name ?? string.Empty,
+                        path = string.IsNullOrEmpty(activeScene.path) ? null : activeScene.path
+                    }
+                });
+            }
+            catch (Exception e)
+            {
+                return new ErrorResponse($"Error reading play state: {e.Message}");
+            }
+        }
+
+        private static Task<object> WaitForFramesAsync(int targetFrames, float timeoutSeconds, bool requirePlaying)
+        {
+            int resolvedFrames = Mathf.Clamp(targetFrames, 1, 600);
+            float resolvedTimeout = Mathf.Clamp(timeoutSeconds, 0.5f, 120.0f);
+
+            if (requirePlaying)
+            {
+                if (!EditorApplication.isPlaying && !EditorApplication.isPlayingOrWillChangePlaymode)
+                {
+                    return Task.FromResult<object>(new ErrorResponse(
+                        "Editor is not in Play mode.",
+                        new
+                        {
+                            met = false,
+                            timedOut = false,
+                            isPlaying = false,
+                            isPaused = EditorApplication.isPaused,
+                            frameCount = Time.frameCount,
+                            framesObserved = 0
+                        }));
+                }
+
+                if (EditorApplication.isPaused)
+                {
+                    return Task.FromResult<object>(new ErrorResponse(
+                        "Editor is paused in Play mode; frames cannot advance.",
+                        new
+                        {
+                            met = false,
+                            timedOut = false,
+                            isPlaying = EditorApplication.isPlaying,
+                            isPaused = true,
+                            frameCount = Time.frameCount,
+                            framesObserved = 0
+                        }));
+                }
+            }
+
+            var tcs = new TaskCompletionSource<object>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var startUtc = DateTime.UtcNow;
+            bool armed = !requirePlaying || EditorApplication.isPlaying;
+            int startFrame = Time.frameCount;
+            int editorTicks = 0;
+
+            EditorApplication.CallbackFunction tick = null;
+            AssemblyReloadEvents.AssemblyReloadCallback onBeforeReload = null;
+
+            void Cleanup()
+            {
+                if (tick != null)
+                {
+                    EditorApplication.update -= tick;
+                }
+                if (onBeforeReload != null)
+                {
+                    AssemblyReloadEvents.beforeAssemblyReload -= onBeforeReload;
+                }
+            }
+
+            object BuildMetricsPayload(bool met, bool timedOut, int observed, int elapsedMs, bool domainReload = false)
+            {
+                return new
+                {
+                    met,
+                    timedOut,
+                    domainReload,
+                    isPlaying = EditorApplication.isPlaying,
+                    isPaused = EditorApplication.isPaused,
+                    startFrameCount = startFrame,
+                    frameCount = Time.frameCount,
+                    framesObserved = observed,
+                    ticksObserved = editorTicks,
+                    elapsedMs,
+                    isFocused = InternalEditorUtility.isApplicationActive,
+                    runInBackground = Application.runInBackground,
+                    autotickEnabled = EditorAutoTickService.IsEnabled
+                };
+            }
+
+            onBeforeReload = () =>
+            {
+                Cleanup();
+                int observed = armed ? Math.Max(0, Time.frameCount - startFrame) : 0;
+                int elapsedMs = (int)Math.Round((DateTime.UtcNow - startUtc).TotalMilliseconds);
+                tcs.TrySetResult(new ErrorResponse(
+                    "Aborted wait_frames due to domain reload.",
+                    BuildMetricsPayload(met: false, timedOut: false, observed: observed, elapsedMs: elapsedMs, domainReload: true)));
+            };
+
+            tick = () =>
+            {
+                try
+                {
+                    if (tcs.Task.IsCompleted)
+                    {
+                        Cleanup();
+                        return;
+                    }
+
+                    editorTicks++;
+                    int elapsedMs = (int)Math.Round((DateTime.UtcNow - startUtc).TotalMilliseconds);
+
+                    if (requirePlaying)
+                    {
+                        if (!armed)
+                        {
+                            if (EditorApplication.isPlaying)
+                            {
+                                armed = true;
+                                startFrame = Time.frameCount;
+                            }
+                            else if (!EditorApplication.isPlayingOrWillChangePlaymode)
+                            {
+                                Cleanup();
+                                tcs.TrySetResult(new ErrorResponse(
+                                    "Play mode transition ended before entering Play mode.",
+                                    BuildMetricsPayload(met: false, timedOut: false, observed: 0, elapsedMs: elapsedMs)));
+                                return;
+                            }
+                        }
+
+                        if (armed)
+                        {
+                            if (!EditorApplication.isPlaying && !EditorApplication.isPlayingOrWillChangePlaymode)
+                            {
+                                Cleanup();
+                                int observed = Math.Max(0, Time.frameCount - startFrame);
+                                tcs.TrySetResult(new ErrorResponse(
+                                    "Exited Play mode while waiting for frames.",
+                                    BuildMetricsPayload(met: false, timedOut: false, observed: observed, elapsedMs: elapsedMs)));
+                                return;
+                            }
+
+                            if (EditorApplication.isPaused)
+                            {
+                                Cleanup();
+                                int observed = Math.Max(0, Time.frameCount - startFrame);
+                                tcs.TrySetResult(new ErrorResponse(
+                                    "Editor paused while waiting for frames.",
+                                    BuildMetricsPayload(met: false, timedOut: false, observed: observed, elapsedMs: elapsedMs)));
+                                return;
+                            }
+
+                            int delta = Time.frameCount - startFrame;
+                            if (delta >= resolvedFrames)
+                            {
+                                Cleanup();
+                                tcs.TrySetResult(new SuccessResponse(
+                                    $"Observed {delta} frame(s) advance in Play mode ({startFrame} -> {Time.frameCount}).",
+                                    BuildMetricsPayload(met: true, timedOut: false, observed: delta, elapsedMs: elapsedMs)));
+                                return;
+                            }
+                        }
+                    }
+                    else
+                    {
+                        if (EditorApplication.isPlaying)
+                        {
+                            int delta = Time.frameCount - startFrame;
+                            if (delta >= resolvedFrames)
+                            {
+                                Cleanup();
+                                tcs.TrySetResult(new SuccessResponse(
+                                    $"Observed {delta} frame(s) advance in Play mode ({startFrame} -> {Time.frameCount}).",
+                                    BuildMetricsPayload(met: true, timedOut: false, observed: delta, elapsedMs: elapsedMs)));
+                                return;
+                            }
+                        }
+                        else if (editorTicks >= resolvedFrames)
+                        {
+                            Cleanup();
+                            int observed = Math.Max(0, Time.frameCount - startFrame);
+                            tcs.TrySetResult(new SuccessResponse(
+                                $"Observed {editorTicks} editor tick(s) in Edit mode.",
+                                BuildMetricsPayload(met: true, timedOut: false, observed: observed, elapsedMs: elapsedMs)));
+                            return;
+                        }
+                    }
+
+                    if ((DateTime.UtcNow - startUtc).TotalSeconds >= resolvedTimeout)
+                    {
+                        Cleanup();
+                        int observed = armed ? Math.Max(0, Time.frameCount - startFrame) : 0;
+                        tcs.TrySetResult(new ErrorResponse(
+                            $"Timed out after {resolvedTimeout:0.##}s waiting for {resolvedFrames} frame(s) (observed {observed}, ticks={editorTicks}, isPlaying={EditorApplication.isPlaying}, isFocused={InternalEditorUtility.isApplicationActive}, runInBackground={Application.runInBackground}).",
+                            BuildMetricsPayload(met: false, timedOut: true, observed: observed, elapsedMs: elapsedMs)));
+                    }
+                }
+                catch (Exception ex)
+                {
+                    Cleanup();
+                    tcs.TrySetResult(new ErrorResponse($"Error waiting for frames: {ex.Message}"));
+                }
+            };
+
+            AssemblyReloadEvents.beforeAssemblyReload += onBeforeReload;
+            EditorApplication.update += tick;
+            if (EditorAutoTickService.IsEnabled)
+            {
+                try { EditorApplication.QueuePlayerLoopUpdate(); } catch { }
+            }
+
+            return tcs.Task;
         }
 
         // --- Tool Control Methods ---

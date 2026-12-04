@@ -136,7 +136,7 @@ namespace MCPForUnity.Editor.Services
         /// </summary>
         public void Refresh()
         {
-            _forceStdioForSession = SessionState.GetBool(SessionKeyForceStdio, false);
+            _forceStdioForSession = SessionState.GetBool(SessionKeyForceStdio, false) || IsForceStdioEnvEnabled();
             _useHttpTransport = EditorPrefs.GetBool(EditorPrefKeys.UseHttpTransport, true);
             _debugLogs = EditorPrefs.GetBool(EditorPrefKeys.DebugLogs, false);
             _devModeForceServerRefresh = EditorPrefs.GetBool(EditorPrefKeys.DevModeForceServerRefresh, false);
@@ -167,10 +167,28 @@ namespace MCPForUnity.Editor.Services
         public void UnpinStdioForSession()
         {
             SessionState.EraseBool(SessionKeyForceStdio);
-            if (_forceStdioForSession)
+            bool envPinned = IsForceStdioEnvEnabled();
+            if (_forceStdioForSession != envPinned)
             {
-                _forceStdioForSession = false;
+                _forceStdioForSession = envPinned;
                 OnConfigurationChanged?.Invoke(nameof(UseHttpTransport));
+            }
+        }
+
+        private static bool IsForceStdioEnvEnabled()
+        {
+            try
+            {
+                string raw = Environment.GetEnvironmentVariable("UNITY_MCP_FORCE_STDIO");
+                if (string.IsNullOrWhiteSpace(raw)) return false;
+                string trimmed = raw.Trim();
+                return string.Equals(trimmed, "1", StringComparison.Ordinal)
+                    || string.Equals(trimmed, "true", StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(trimmed, "yes", StringComparison.OrdinalIgnoreCase);
+            }
+            catch
+            {
+                return false;
             }
         }
 
