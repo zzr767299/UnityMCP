@@ -144,20 +144,20 @@ namespace MCPForUnity.Editor.Services.Transport.Transports
 
             await StopConnectionLoopsAsync().ConfigureAwait(false);
 
-            if (_socket != null)
+            ClientWebSocket socket = Interlocked.Exchange(ref _socket, null);
+            if (socket != null)
             {
                 try
                 {
-                    if (_socket.State == WebSocketState.Open || _socket.State == WebSocketState.CloseReceived)
+                    if (socket.State == WebSocketState.Open || socket.State == WebSocketState.CloseReceived)
                     {
-                        await _socket.CloseAsync(WebSocketCloseStatus.NormalClosure, "Shutdown", CancellationToken.None).ConfigureAwait(false);
+                        await socket.CloseAsync(WebSocketCloseStatus.NormalClosure, "Shutdown", CancellationToken.None).ConfigureAwait(false);
                     }
                 }
                 catch { }
                 finally
                 {
-                    _socket.Dispose();
-                    _socket = null;
+                    socket.Dispose();
                 }
             }
 
@@ -178,11 +178,11 @@ namespace MCPForUnity.Editor.Services.Transport.Transports
             try { _lifecycleCts?.Cancel(); } catch { }
             try { _connectionCts?.Cancel(); } catch { }
 
-            if (_socket != null)
+            ClientWebSocket socket = Interlocked.Exchange(ref _socket, null);
+            if (socket != null)
             {
-                try { _socket.Abort(); } catch { }
-                try { _socket.Dispose(); } catch { }
-                _socket = null;
+                try { socket.Abort(); } catch { }
+                try { socket.Dispose(); } catch { }
             }
 
             try { _connectionCts?.Dispose(); } catch { }
@@ -393,6 +393,10 @@ namespace MCPForUnity.Editor.Services.Transport.Transports
                 {
                     break;
                 }
+                catch (Exception) when (token.IsCancellationRequested)
+                {
+                    break;
+                }
                 catch (WebSocketException wse)
                 {
                     McpLog.Warn($"[WebSocket] Receive loop error: {wse.Message}");
@@ -410,7 +414,9 @@ namespace MCPForUnity.Editor.Services.Transport.Transports
 
         private async Task<string> ReceiveMessageAsync(CancellationToken token)
         {
-            if (_socket == null)
+            token.ThrowIfCancellationRequested();
+            ClientWebSocket socket = _socket;
+            if (socket == null)
             {
                 return null;
             }
@@ -423,7 +429,7 @@ namespace MCPForUnity.Editor.Services.Transport.Transports
             {
                 while (!token.IsCancellationRequested)
                 {
-                    WebSocketReceiveResult result = await _socket.ReceiveAsync(buffer, token).ConfigureAwait(false);
+                    WebSocketReceiveResult result = await socket.ReceiveAsync(buffer, token).ConfigureAwait(false);
 
                     if (result.MessageType == WebSocketMessageType.Close)
                     {
@@ -623,6 +629,10 @@ namespace MCPForUnity.Editor.Services.Transport.Transports
                 timeoutCts.CancelAfter(TimeSpan.FromSeconds(Math.Max(1, timeoutSeconds)));
                 responseJson = await TransportCommandDispatcher.ExecuteCommandJsonAsync(commandEnvelope.ToString(Formatting.None), timeoutCts.Token).ConfigureAwait(false);
             }
+            catch (OperationCanceledException) when (token.IsCancellationRequested)
+            {
+                throw;
+            }
             catch (OperationCanceledException)
             {
                 responseJson = JsonConvert.SerializeObject(new
@@ -661,6 +671,7 @@ namespace MCPForUnity.Editor.Services.Transport.Transports
                 ["result"] = resultToken
             };
 
+            token.ThrowIfCancellationRequested();
             await SendJsonAsync(responsePayload, token).ConfigureAwait(false);
         }
 
@@ -671,13 +682,18 @@ namespace MCPForUnity.Editor.Services.Transport.Transports
                 try
                 {
                     await Task.Delay(_keepAliveInterval, token).ConfigureAwait(false);
-                    if (_socket == null || _socket.State != WebSocketState.Open)
+                    ClientWebSocket socket = _socket;
+                    if (socket == null || socket.State != WebSocketState.Open)
                     {
                         break;
                     }
                     await SendPongAsync(token).ConfigureAwait(false);
                 }
                 catch (OperationCanceledException)
+                {
+                    break;
+                }
+                catch (Exception) when (token.IsCancellationRequested)
                 {
                     break;
                 }
@@ -717,6 +733,7 @@ namespace MCPForUnity.Editor.Services.Transport.Transports
 
         private async Task SendJsonAsync(JObject payload, CancellationToken token)
         {
+            token.ThrowIfCancellationRequested();
             if (_socket == null)
             {
                 throw new InvalidOperationException("WebSocket is not initialised");
@@ -729,12 +746,22 @@ namespace MCPForUnity.Editor.Services.Transport.Transports
             await _sendLock.WaitAsync(token).ConfigureAwait(false);
             try
             {
-                if (_socket.State != WebSocketState.Open)
+                token.ThrowIfCancellationRequested();
+                ClientWebSocket socket = _socket;
+                if (socket == null)
+                {
+                    throw new InvalidOperationException("WebSocket is not initialised");
+                }
+                if (socket.State != WebSocketState.Open)
                 {
                     throw new InvalidOperationException("WebSocket is not open");
                 }
 
-                await _socket.SendAsync(buffer, WebSocketMessageType.Text, true, token).ConfigureAwait(false);
+                await socket.SendAsync(buffer, WebSocketMessageType.Text, true, token).ConfigureAwait(false);
+            }
+            catch (ObjectDisposedException) when (token.IsCancellationRequested)
+            {
+                throw new OperationCanceledException(token);
             }
             finally
             {
