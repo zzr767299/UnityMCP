@@ -17,6 +17,7 @@ namespace MCPForUnity.Editor.Windows.Components.Advanced
     public class McpAdvancedSection
     {
         // UI Elements
+        private DropdownField languageDropdown;
         private TextField uvxPathOverride;
         private Button browseUvxButton;
         private Button clearUvxButton;
@@ -61,8 +62,15 @@ namespace MCPForUnity.Editor.Windows.Components.Advanced
             RegisterCallbacks();
         }
 
+        public void RefreshLanguageDropdown()
+        {
+            if (languageDropdown == null) return;
+            languageDropdown.SetValueWithoutNotify(McpUiLocalization.IsChinese ? "中文" : "English");
+        }
+
         private void CacheUIElements()
         {
+            languageDropdown = Root.Q<DropdownField>("language-dropdown");
             uvxPathOverride = Root.Q<TextField>("uv-path-override");
             browseUvxButton = Root.Q<Button>("browse-uv-button");
             clearUvxButton = Root.Q<Button>("clear-uv-button");
@@ -94,6 +102,19 @@ namespace MCPForUnity.Editor.Windows.Components.Advanced
 
         private void InitializeUI()
         {
+            if (languageDropdown != null)
+            {
+                languageDropdown.choices = new System.Collections.Generic.List<string> { "中文", "English" };
+                languageDropdown.tooltip = "Switch MCP for Unity editor UI language between Chinese and English.";
+                RefreshLanguageDropdown();
+                languageDropdown.RegisterValueChangedCallback(evt =>
+                {
+                    McpUiLocalization.Language = evt.newValue == "English"
+                        ? McpUiLocalization.LangEn
+                        : McpUiLocalization.LangZh;
+                });
+            }
+
             // Set tooltips for fields
             if (uvxPathOverride != null)
                 uvxPathOverride.tooltip = "Override path to uvx executable. Leave empty for auto-detection.";

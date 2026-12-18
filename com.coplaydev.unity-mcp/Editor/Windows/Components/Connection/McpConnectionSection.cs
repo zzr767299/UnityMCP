@@ -415,10 +415,12 @@ namespace MCPForUnity.Editor.Windows.Components.Connection
                     ? System.IO.Path.GetFileName(projectDir)
                     : "Unity";
                 if (string.IsNullOrEmpty(instanceName)) instanceName = "Unity";
-                connectionStatusLabel.text = $"Session Active ({instanceName})";
+                connectionStatusLabel.text = McpUiLocalization.IsChinese
+                    ? $"会话已激活 ({instanceName})"
+                    : $"Session Active ({instanceName})";
                 statusIndicator.RemoveFromClassList("disconnected");
                 statusIndicator.AddToClassList("connected");
-                connectionToggleButton.text = stdioSelected ? "End Session" : "Disconnect";
+                connectionToggleButton.text = McpUiLocalization.T(stdioSelected ? "End Session" : "Disconnect");
                 connectionToggleButton.SetEnabled(true); // Re-enable in case it was disabled during resumption
 
                 // Force the UI to reflect the actual port being used
@@ -434,19 +436,19 @@ namespace MCPForUnity.Editor.Windows.Components.Connection
 
                 if (isStdioResuming)
                 {
-                    connectionStatusLabel.text = "Resuming...";
+                    connectionStatusLabel.text = McpUiLocalization.T("Resuming...");
                     // Keep the indicator in a neutral/transitional state
                     statusIndicator.RemoveFromClassList("connected");
                     statusIndicator.RemoveFromClassList("disconnected");
-                    connectionToggleButton.text = stdioSelected ? "Start Session" : "Connect";
+                    connectionToggleButton.text = McpUiLocalization.T(stdioSelected ? "Start Session" : "Connect");
                     connectionToggleButton.SetEnabled(false);
                 }
                 else
                 {
-                    connectionStatusLabel.text = "No Session";
+                    connectionStatusLabel.text = McpUiLocalization.T("No Session");
                     statusIndicator.RemoveFromClassList("connected");
                     statusIndicator.AddToClassList("disconnected");
-                    connectionToggleButton.text = stdioSelected ? "Start Session" : "Connect";
+                    connectionToggleButton.text = McpUiLocalization.T(stdioSelected ? "Start Session" : "Connect");
 
                     bool httpRemoteSelected = transportDropdown != null
                         && (TransportProtocol)transportDropdown.value == TransportProtocol.HTTPRemote;
@@ -670,11 +672,11 @@ namespace MCPForUnity.Editor.Windows.Components.Connection
             // While we are launching+connecting and the server isn't up yet, show a transient "Starting…" label.
             if (httpServerToggleInProgress && !localServerRunning)
             {
-                startHttpServerButton.text = "Starting…";
+                startHttpServerButton.text = McpUiLocalization.T("Starting…");
             }
             else
             {
-                startHttpServerButton.text = shouldShowStop ? "Stop Server" : externalListener ? "Port In Use" : "Start Server";
+                startHttpServerButton.text = McpUiLocalization.T(shouldShowStop ? "Stop Server" : externalListener ? "Port In Use" : "Start Server");
             }
             // Note: Server logs may contain transient HTTP 400s on /mcp during startup probing and
             // CancelledError stack traces on shutdown when streaming requests are cancelled; this is expected.

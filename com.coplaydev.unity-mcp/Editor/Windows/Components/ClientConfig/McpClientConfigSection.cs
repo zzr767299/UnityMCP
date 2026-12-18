@@ -235,7 +235,7 @@ namespace MCPForUnity.Editor.Windows.Components.ClientConfig
 
         private string GetStatusDisplayString(McpStatus status)
         {
-            return status switch
+            string label = status switch
             {
                 McpStatus.NotConfigured => "Not Configured",
                 McpStatus.Configured => "Configured",
@@ -250,6 +250,7 @@ namespace MCPForUnity.Editor.Windows.Components.ClientConfig
                 McpStatus.VersionMismatch => "Version Mismatch",
                 _ => "Unknown",
             };
+            return McpUiLocalization.T(label);
         }
 
         public void UpdateManualConfiguration()
@@ -817,10 +818,10 @@ namespace MCPForUnity.Editor.Windows.Components.ClientConfig
 
             if (showChecking)
             {
-                clientStatusLabel.text = customMessage ?? "Checking...";
+                clientStatusLabel.text = McpUiLocalization.T(customMessage ?? "Checking...");
                 clientStatusLabel.style.color = StyleKeyword.Null;
                 clientStatusIndicator.AddToClassList("warning");
-                configureButton.text = client.GetConfigureActionLabel();
+                configureButton.text = McpUiLocalization.T(client.GetConfigureActionLabel());
                 return;
             }
 
@@ -838,7 +839,7 @@ namespace MCPForUnity.Editor.Windows.Components.ClientConfig
             // If configured but with transport mismatch, show warning state
             if (hasTransportMismatch && (client.Status == McpStatus.Configured || client.Status == McpStatus.Running || client.Status == McpStatus.Connected))
             {
-                clientStatusLabel.text = "Transport Mismatch";
+                clientStatusLabel.text = McpUiLocalization.T("Transport Mismatch");
                 clientStatusIndicator.AddToClassList("warning");
             }
             else
@@ -866,7 +867,7 @@ namespace MCPForUnity.Editor.Windows.Components.ClientConfig
             }
 
             clientStatusLabel.style.color = StyleKeyword.Null;
-            configureButton.text = client.GetConfigureActionLabel();
+            configureButton.text = McpUiLocalization.T(client.GetConfigureActionLabel());
 
             // Notify listeners about the client's configured transport
             OnClientTransportDetected?.Invoke(client.DisplayName, client.ConfiguredTransport);

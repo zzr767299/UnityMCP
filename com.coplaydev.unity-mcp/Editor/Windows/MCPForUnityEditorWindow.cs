@@ -33,6 +33,7 @@ namespace MCPForUnity.Editor.Windows
 
         // UI Elements
         private Label versionLabel;
+        private Button languageToggleButton;
         private VisualElement updateNotification;
         private Label updateNotificationText;
 
@@ -197,6 +198,7 @@ namespace MCPForUnity.Editor.Windows
 
             // Cache UI elements
             versionLabel = rootVisualElement.Q<Label>("version-label");
+            languageToggleButton = rootVisualElement.Q<Button>("language-toggle-button");
             updateNotification = rootVisualElement.Q<VisualElement>("update-notification");
             updateNotificationText = rootVisualElement.Q<Label>("update-notification-text");
 
@@ -255,8 +257,9 @@ namespace MCPForUnity.Editor.Windows
                 return;
             }
 
-            // Initialize version label
+            // Initialize version label & language switcher
             UpdateVersionLabel();
+            SetupLanguageToggle();
 
             SetupTabs();
 
@@ -413,7 +416,46 @@ namespace MCPForUnity.Editor.Windows
 
             // Initial updates
             RefreshAllData();
+            ApplyLocalization();
             QueueUpdateCheck();
+        }
+
+        private void SetupLanguageToggle()
+        {
+            if (languageToggleButton != null)
+            {
+                languageToggleButton.clicked += () => McpUiLocalization.ToggleLanguage();
+                UpdateLanguageButtonLabel();
+            }
+
+            McpUiLocalization.OnLanguageChanged -= HandleLanguageChanged;
+            McpUiLocalization.OnLanguageChanged += HandleLanguageChanged;
+        }
+
+        private void HandleLanguageChanged()
+        {
+            UpdateLanguageButtonLabel();
+            ApplyLocalization();
+            advancedSection?.RefreshLanguageDropdown();
+            connectionSection?.UpdateConnectionStatus();
+            clientConfigSection?.UpdateClientStatus();
+        }
+
+        private void UpdateLanguageButtonLabel()
+        {
+            if (languageToggleButton == null) return;
+            languageToggleButton.text = McpUiLocalization.IsChinese ? "中文 / EN" : "EN / 中文";
+            languageToggleButton.tooltip = McpUiLocalization.IsChinese
+                ? "点击切换为英文 (Switch to English)"
+                : "Click to switch to Chinese (切换为中文)";
+        }
+
+        private void ApplyLocalization()
+        {
+            if (rootVisualElement != null)
+            {
+                McpUiLocalization.ApplyToTree(rootVisualElement);
+            }
         }
 
         private void UpdateVersionLabel()
@@ -589,6 +631,7 @@ namespace MCPForUnity.Editor.Windows
         private void OnDisable()
         {
             EditorApplication.update -= OnEditorUpdate;
+            McpUiLocalization.OnLanguageChanged -= HandleLanguageChanged;
             OpenWindows.Remove(this);
             guiCreated = false;
             toolsLoaded = false;
@@ -602,6 +645,7 @@ namespace MCPForUnity.Editor.Windows
                 return;
 
             RefreshAllData();
+            ApplyLocalization();
         }
 
         private void OnEditorUpdate()

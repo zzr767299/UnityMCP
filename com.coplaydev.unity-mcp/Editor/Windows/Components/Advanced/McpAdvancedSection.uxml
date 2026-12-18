@@ -3,6 +3,11 @@
     <ui:VisualElement name="advanced-section" class="section">
         <ui:Label text="Advanced Settings" class="section-title" />
         <ui:VisualElement class="section-content">
+            <ui:VisualElement class="setting-row" style="margin-bottom: 8px;">
+                <ui:Label text="Language:" class="setting-label" />
+                <ui:DropdownField name="language-dropdown" class="setting-dropdown-inline" />
+            </ui:VisualElement>
+
             <ui:VisualElement class="override-row">
                 <ui:Label text="UVX Path:" class="override-label" />
                 <ui:VisualElement class="status-indicator-small" name="uv-path-status" />
