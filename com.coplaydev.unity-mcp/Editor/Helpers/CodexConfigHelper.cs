@@ -75,7 +75,8 @@ namespace MCPForUnity.Editor.Helpers
                 unityMCP["startup_timeout_sec"] = new TomlInteger { Value = 60 };
             }
 
-            mcpServers["unityMCP"] = unityMCP;
+            string serverName = ProjectHttpPrefs.GetActiveServerName();
+            mcpServers[serverName] = unityMCP;
             table["mcp_servers"] = mcpServers;
 
             using var writer = new StringWriter();
@@ -97,8 +98,23 @@ namespace MCPForUnity.Editor.Helpers
             }
             var mcpServers = root["mcp_servers"] as TomlTable;
 
-            // Create or update unityMCP table
-            mcpServers["unityMCP"] = CreateUnityMcpTable(uvPath);
+            // Create or update server table for active server name
+            string serverName = ProjectHttpPrefs.GetActiveServerName();
+            TomlTable newTable = CreateUnityMcpTable(uvPath);
+            mcpServers[serverName] = newTable;
+
+            if (useHttpTransport
+                && !string.Equals(serverName, ProjectHttpPrefs.DefaultServerName, StringComparison.OrdinalIgnoreCase)
+                && TryGetTable(mcpServers, ProjectHttpPrefs.DefaultServerName, out var legacyTable))
+            {
+                string targetUrl = GetTomlString(newTable, "url");
+                string legacyUrl = GetTomlString(legacyTable, "url");
+                if (!string.IsNullOrEmpty(targetUrl) && !string.IsNullOrEmpty(legacyUrl)
+                    && string.Equals(targetUrl.TrimEnd('/'), legacyUrl.TrimEnd('/'), StringComparison.OrdinalIgnoreCase))
+                {
+                    mcpServers.Delete(ProjectHttpPrefs.DefaultServerName);
+                }
+            }
 
             if (useHttpTransport)
             {
@@ -131,7 +147,8 @@ namespace MCPForUnity.Editor.Helpers
                 return false;
             }
 
-            if (!TryGetTable(servers, "unityMCP", out var unity))
+            string serverName = ProjectHttpPrefs.GetActiveServerName();
+            if (!TryGetTable(servers, serverName, out var unity))
             {
                 return false;
             }

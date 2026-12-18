@@ -79,18 +79,14 @@ namespace MCPForUnity.Editor.Helpers
             // Determine existing entry references (command/args)
             string existingCommand = null;
             string[] existingArgs = null;
-            bool isVSCode = (mcpClient?.IsVsCodeLayout == true);
             try
             {
-                if (isVSCode)
+                JObject existingObj = existingConfig as JObject;
+                JToken existingNode = existingObj != null ? ConfigJsonBuilder.FindUnityServer(existingObj, mcpClient) : null;
+                if (existingNode is JObject nodeObj)
                 {
-                    existingCommand = existingConfig?.servers?.unityMCP?.command?.ToString();
-                    existingArgs = existingConfig?.servers?.unityMCP?.args?.ToObject<string[]>();
-                }
-                else
-                {
-                    existingCommand = existingConfig?.mcpServers?.unityMCP?.command?.ToString();
-                    existingArgs = existingConfig?.mcpServers?.unityMCP?.args?.ToObject<string[]>();
+                    existingCommand = nodeObj["command"]?.ToString();
+                    existingArgs = nodeObj["args"]?.ToObject<string[]>();
                 }
             }
             catch { }

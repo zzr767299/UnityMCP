@@ -22,6 +22,13 @@ namespace MCPForUnity.Editor.Services
         ClientConfigurationSummary ConfigureAllDetectedClients();
 
         /// <summary>
+        /// Auto-allocates a conflict-free local HTTP port and project-specific server name,
+        /// persists them for the current Unity project, and configures all detected clients
+        /// without overwriting other projects' entries.
+        /// </summary>
+        ProjectAutoConfigureResult ConfigureProjectIsolatedClients(string customServerName = null);
+
+        /// <summary>
         /// Checks the configuration status of a client
         /// </summary>
         /// <param name="client">The client to check</param>
@@ -65,5 +72,18 @@ namespace MCPForUnity.Editor.Services
         {
             return $"✓ {SuccessCount} configured, ⚠ {FailureCount} failed, ➜ {SkippedCount} skipped";
         }
+    }
+
+    /// <summary>
+    /// Result of one-click per-project MCP isolation setup (auto server name + conflict-free port).
+    /// </summary>
+    public class ProjectAutoConfigureResult
+    {
+        public string ServerName { get; set; }
+        public string BaseUrl { get; set; }
+        public string McpRpcUrl { get; set; }
+        public string PreviousUrl { get; set; }
+        public bool PortChanged { get; set; }
+        public ClientConfigurationSummary Summary { get; set; } = new();
     }
 }

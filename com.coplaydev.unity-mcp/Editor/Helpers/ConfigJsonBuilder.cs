@@ -23,7 +23,8 @@ namespace MCPForUnity.Editor.Helpers
             var unity = new JObject();
             PopulateUnityNode(unity, uvPath, client, isVSCode);
 
-            container["unityMCP"] = unity;
+            string serverName = ProjectHttpPrefs.GetActiveServerName();
+            container[serverName] = unity;
 
             return root.ToString(Formatting.Indented);
         }
@@ -34,10 +35,26 @@ namespace MCPForUnity.Editor.Helpers
             bool isVSCode = client?.IsVsCodeLayout == true;
             if (!string.IsNullOrEmpty(client?.SchemaUrl) && root["$schema"] == null) root["$schema"] = client.SchemaUrl;
             JObject container = EnsureObjectPath(root, GetContainerPath(client, isVSCode));
-            JObject unity = container["unityMCP"] as JObject ?? new JObject();
+            string serverName = ProjectHttpPrefs.GetActiveServerName();
+            JObject unity = container[serverName] as JObject ?? new JObject();
             PopulateUnityNode(unity, uvPath, client, isVSCode);
 
-            container["unityMCP"] = unity;
+            container[serverName] = unity;
+
+            // When writing under a per-project server name, remove the legacy default "unityMCP"
+            // entry if it points to the exact same HTTP URL so the client doesn't register duplicate tools.
+            if (!string.Equals(serverName, ProjectHttpPrefs.DefaultServerName, StringComparison.OrdinalIgnoreCase)
+                && container[ProjectHttpPrefs.DefaultServerName] is JObject legacyNode)
+            {
+                string targetUrl = unity["serverUrl"]?.ToString() ?? unity["url"]?.ToString();
+                string legacyUrl = legacyNode["serverUrl"]?.ToString() ?? legacyNode["url"]?.ToString();
+                if (!string.IsNullOrEmpty(targetUrl) && !string.IsNullOrEmpty(legacyUrl)
+                    && string.Equals(targetUrl.TrimEnd('/'), legacyUrl.TrimEnd('/'), StringComparison.OrdinalIgnoreCase))
+                {
+                    container.Remove(ProjectHttpPrefs.DefaultServerName);
+                }
+            }
+
             return root;
         }
 
@@ -183,12 +200,14 @@ namespace MCPForUnity.Editor.Helpers
         {
             if (root == null) return null;
 
+            string serverName = ProjectHttpPrefs.GetActiveServerName();
+
             if (client != null && client.IsVsCodeLayout)
             {
-                return root["servers"]?["unityMCP"] ?? root["mcp"]?["servers"]?["unityMCP"];
+                return root["servers"]?[serverName] ?? root["mcp"]?["servers"]?[serverName];
             }
 
-            return FindContainer(root, GetContainerPath(client, false))?["unityMCP"];
+            return FindContainer(root, GetContainerPath(client, false))?[serverName];
         }
 
         private static JObject EnsureObjectPath(JObject root, string containerPath)

@@ -383,16 +383,17 @@ namespace MCPForUnity.Editor.Clients
                 }
 
                 bool removed = false;
+                string serverName = ProjectHttpPrefs.GetActiveServerName();
                 if (client.IsVsCodeLayout)
                 {
-                    if ((root["servers"] as JObject)?.Remove("unityMCP") == true) removed = true;
-                    if ((root["mcp"]?["servers"] as JObject)?.Remove("unityMCP") == true) removed = true;
+                    if ((root["servers"] as JObject)?.Remove(serverName) == true) removed = true;
+                    if ((root["mcp"]?["servers"] as JObject)?.Remove(serverName) == true) removed = true;
                 }
                 else
                 {
                     var container = ConfigJsonBuilder.FindContainer(
                         root, ConfigJsonBuilder.GetContainerPath(client, false));
-                    if (container?.Remove("unityMCP") == true) removed = true;
+                    if (container?.Remove(serverName) == true) removed = true;
                 }
 
                 if (removed)

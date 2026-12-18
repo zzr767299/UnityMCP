@@ -294,6 +294,13 @@ namespace MCPForUnity.Editor.Windows
                 // update the connection section's warning banner if there's a version mismatch
                 clientConfigSection.OnClientConfigMismatch += (clientName, mismatchMessage) =>
                     connectionSection?.UpdateVersionMismatchWarning(clientName, mismatchMessage);
+
+                // Refresh connection UI when one-click project setup updates the local HTTP URL/scope
+                clientConfigSection.OnProjectEndpointChanged += () =>
+                {
+                    connectionSection?.UpdateHttpServerCommandDisplay();
+                    connectionSection?.UpdateConnectionStatus();
+                };
             }
 
             // Build Dependencies section (replaces old Roslyn + Validation in Deps tab)

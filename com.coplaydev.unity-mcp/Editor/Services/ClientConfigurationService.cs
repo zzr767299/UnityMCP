@@ -1,9 +1,13 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using MCPForUnity.Editor.Clients;
 using MCPForUnity.Editor.Helpers;
 using MCPForUnity.Editor.Models;
+using MCPForUnity.External.Tommy;
+using Newtonsoft.Json;
+using Newtonsoft.Json.Linq;
 
 namespace MCPForUnity.Editor.Services
 {
@@ -65,6 +69,212 @@ namespace MCPForUnity.Editor.Services
             }
 
             return summary;
+        }
+
+        public ProjectAutoConfigureResult ConfigureProjectIsolatedClients(string customServerName = null)
+        {
+            const int startPort = 8080;
+            const int endPort = 8199;
+
+            // Ensure HTTP Local mode so per-project ports & isolated server names apply cleanly.
+            EditorConfigurationCache.Instance.SetUseHttpTransport(true);
+            EditorConfigurationCache.Instance.SetHttpTransportScope("local");
+
+            string previousUrl = HttpEndpointUtility.GetLocalBaseUrl();
+            int currentPort = TryExtractLocalPort(previousUrl);
+
+            // Scan installed client configs to discover ports & server names already claimed by other projects.
+            var configuredPortsByServer = CollectConfiguredLocalPortsByServerName();
+
+            string defaultProjectName = ProjectHttpPrefs.GetDefaultProjectServerName();
+            bool hasCustomName = !string.IsNullOrWhiteSpace(customServerName);
+            string requestedName = hasCustomName
+                ? ProjectHttpPrefs.SanitizeServerName(customServerName)
+                : ProjectHttpPrefs.GetProjectServerName();
+
+            if (string.Equals(requestedName, ProjectHttpPrefs.DefaultServerName, StringComparison.OrdinalIgnoreCase))
+            {
+                requestedName = defaultProjectName;
+            }
+
+            // If another project with the same folder name already claimed this default server name
+            // on a different port, append a short project path hash to avoid clobbering it.
+            bool isDefaultName = string.Equals(requestedName, defaultProjectName, StringComparison.OrdinalIgnoreCase);
+            if (isDefaultName
+                && !ProjectHttpPrefs.UseProjectServerName
+                && configuredPortsByServer.TryGetValue(requestedName, out int existingNamePort)
+                && existingNamePort > 0
+                && existingNamePort != currentPort)
+            {
+                string suffix = "_" + ProjectHttpPrefs.GetShortProjectHash();
+                string baseName = requestedName.Length + suffix.Length > 48
+                    ? requestedName.Substring(0, 48 - suffix.Length).TrimEnd('_', '-')
+                    : requestedName;
+                requestedName = baseName + suffix;
+            }
+
+            var portsClaimedByOthers = new HashSet<int>();
+            foreach (var kvp in configuredPortsByServer)
+            {
+                if (string.Equals(kvp.Key, requestedName, StringComparison.OrdinalIgnoreCase))
+                    continue;
+                if (string.Equals(kvp.Key, ProjectHttpPrefs.DefaultServerName, StringComparison.OrdinalIgnoreCase)
+                    && kvp.Value == currentPort)
+                    continue;
+                if (kvp.Value > 0)
+                    portsClaimedByOthers.Add(kvp.Value);
+            }
+
+            int chosenPort = -1;
+            bool currentPortOwnedByUs = false;
+            try
+            {
+                currentPortOwnedByUs = MCPServiceLocator.Server.HasManagedLocalHttpServerOnConfiguredPort();
+            }
+            catch { }
+
+            if (currentPort >= 1024 && currentPort <= 65535
+                && !portsClaimedByOthers.Contains(currentPort)
+                && (currentPortOwnedByUs || PortManager.IsPortAvailable(currentPort)))
+            {
+                chosenPort = currentPort;
+            }
+            else
+            {
+                for (int port = startPort; port <= endPort; port++)
+                {
+                    if (portsClaimedByOthers.Contains(port))
+                        continue;
+                    if (!PortManager.IsPortAvailable(port))
+                        continue;
+                    chosenPort = port;
+                    break;
+                }
+            }
+
+            if (chosenPort < 0)
+            {
+                throw new InvalidOperationException($"No available local HTTP port found in range {startPort}-{endPort}.");
+            }
+
+            string newBaseUrl = $"http://127.0.0.1:{chosenPort}";
+            ProjectHttpPrefs.SetProjectServerName(requestedName);
+            ProjectHttpPrefs.UseProjectServerName = true;
+            HttpEndpointUtility.SaveLocalBaseUrl(newBaseUrl);
+            EditorConfigurationCache.Instance.SetHttpBaseUrl(HttpEndpointUtility.GetLocalBaseUrl());
+
+            var summary = ConfigureAllDetectedClients();
+
+            return new ProjectAutoConfigureResult
+            {
+                ServerName = requestedName,
+                BaseUrl = HttpEndpointUtility.GetLocalBaseUrl(),
+                McpRpcUrl = HttpEndpointUtility.GetLocalMcpRpcUrl(),
+                PreviousUrl = previousUrl,
+                PortChanged = !string.Equals(previousUrl?.TrimEnd('/'), newBaseUrl, StringComparison.OrdinalIgnoreCase),
+                Summary = summary
+            };
+        }
+
+        private Dictionary<string, int> CollectConfiguredLocalPortsByServerName()
+        {
+            var result = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+
+            foreach (var configurator in configurators)
+            {
+                if (!configurator.IsInstalled)
+                    continue;
+
+                string path;
+                try { path = configurator.GetConfigPath(); }
+                catch { continue; }
+
+                if (string.IsNullOrEmpty(path) || !File.Exists(path))
+                    continue;
+
+                if (configurator is JsonFileMcpConfigurator jsonCfg)
+                {
+                    CollectPortsFromJsonConfig(path, jsonCfg.Client, result);
+                }
+                else if (configurator is CodexMcpConfigurator)
+                {
+                    CollectPortsFromCodexConfig(path, result);
+                }
+            }
+
+            return result;
+        }
+
+        private static void CollectPortsFromJsonConfig(string path, McpClient client, Dictionary<string, int> result)
+        {
+            try
+            {
+                var root = JsonConvert.DeserializeObject<JToken>(File.ReadAllText(path)) as JObject;
+                if (root == null) return;
+
+                var containers = new List<JObject>();
+                if (client != null && client.IsVsCodeLayout)
+                {
+                    if (root["servers"] is JObject s1) containers.Add(s1);
+                    if (root["mcp"]?["servers"] is JObject s2) containers.Add(s2);
+                }
+                else
+                {
+                    var c = ConfigJsonBuilder.FindContainer(root, ConfigJsonBuilder.GetContainerPath(client, false));
+                    if (c != null) containers.Add(c);
+                }
+
+                foreach (var container in containers)
+                {
+                    foreach (var prop in container.Properties())
+                    {
+                        if (prop.Value is not JObject node) continue;
+                        string url = node["serverUrl"]?.ToString() ?? node["url"]?.ToString();
+                        int port = TryExtractLocalPort(url);
+                        if (port > 0 && !result.ContainsKey(prop.Name))
+                        {
+                            result[prop.Name] = port;
+                        }
+                    }
+                }
+            }
+            catch { }
+        }
+
+        private static void CollectPortsFromCodexConfig(string path, Dictionary<string, int> result)
+        {
+            try
+            {
+                string toml = File.ReadAllText(path);
+                if (string.IsNullOrWhiteSpace(toml)) return;
+
+                using var reader = new StringReader(toml);
+                var root = TOML.Parse(reader);
+                TomlTable servers = null;
+                if (root.TryGetNode("mcp_servers", out var n1) && n1 is TomlTable t1) servers = t1;
+                else if (root.TryGetNode("mcpServers", out var n2) && n2 is TomlTable t2) servers = t2;
+                if (servers == null) return;
+
+                foreach (string key in servers.Keys)
+                {
+                    if (!servers.TryGetNode(key, out var node) || node is not TomlTable tbl) continue;
+                    if (!tbl.TryGetNode("url", out var urlNode) || urlNode is not TomlString urlStr) continue;
+                    int port = TryExtractLocalPort(urlStr.Value);
+                    if (port > 0 && !result.ContainsKey(key))
+                    {
+                        result[key] = port;
+                    }
+                }
+            }
+            catch { }
+        }
+
+        private static int TryExtractLocalPort(string url)
+        {
+            if (string.IsNullOrWhiteSpace(url)) return -1;
+            if (!Uri.TryCreate(url.Trim(), UriKind.Absolute, out var uri)) return -1;
+            if (!HttpEndpointUtility.IsLoopbackHost(uri.Host)) return -1;
+            return uri.Port > 0 ? uri.Port : -1;
         }
 
         private static void ConfigureWithTransportCoercion(IMcpClientConfigurator configurator)

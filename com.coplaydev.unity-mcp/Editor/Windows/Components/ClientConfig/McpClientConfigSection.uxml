@@ -4,6 +4,11 @@
         <ui:Label text="Client Configuration" class="section-title" />
         <ui:VisualElement class="section-content">
             <ui:Button name="configure-all-button" text="Configure All Detected Clients" class="primary-button" />
+            <ui:VisualElement class="setting-row" name="project-server-name-row">
+                <ui:Label text="Project Server Name:" class="setting-label" />
+                <ui:TextField name="project-server-name" class="path-display-field" />
+            </ui:VisualElement>
+            <ui:Button name="configure-project-button" text="One-Click Project Setup (Auto Port &amp; Name)" class="action-button" />
             <ui:Foldout name="client-details-foldout" text="Per-client setup" value="true" class="client-details-foldout">
                 <ui:VisualElement class="setting-row">
                     <ui:Label text="Client:" class="setting-label" />

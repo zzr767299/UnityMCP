@@ -1,6 +1,6 @@
 # UnityMCP — MCP for Unity
 
-> `com.coplaydev.unity-mcp` **10.3.1** · Unity **2021.3+** · 协议 **MCP** · 许可 **Apache-2.0**
+> `com.coplaydev.unity-mcp` **10.3.2** · Unity **2021.3+** · 协议 **MCP** · 许可 **Apache-2.0**
 
 把 AI 助手（Claude Code、Cursor、VS Code、Windsurf、ZCode、DeepSeek Harness 等）通过 **MCP（Model Context Protocol）** 接入 Unity 编辑器：让 AI 客户端直接创建对象、改组件、写脚本、跑测试、截屏、管理资源，而不只是"把代码贴给你"。
 
@@ -9,7 +9,7 @@
 | 项目 | 值 |
 | --- | --- |
 | 包名 | `com.coplaydev.unity-mcp` |
-| 版本 | `10.3.1` |
+| 版本 | `10.3.2` |
 | 最低 Unity | `2021.3` |
 | 服务器 | Python 包 `mcpforunityserver`（由 `uvx` 拉起） |
 | 默认端点 | `http://127.0.0.1:8080/mcp`（本机 HTTP） |
@@ -415,7 +415,7 @@ git push origin master          # GitHub 镜像（master）
 ## 版本与来源
 
 - 上游项目：[CoplayDev/unity-mcp](https://github.com/CoplayDev/unity-mcp)
-- 本仓库的 Unity 包 **v10.3.1** 基于上游 **v10.3.0**，新增按项目保存本机 HTTP 地址和隔离服务进程。
+- 本仓库的 Unity 包 **v10.3.2** 基于上游 **v10.3.0**，新增按项目保存本机 HTTP 地址、一键项目隔离配置（自动分配端口与服务名）及 WebSocket 关闭竞态修复。
 - Python 服务继续使用 PyPI 包 `mcpforunityserver==10.3.0`，可执行入口为 `mcp-for-unity`。默认版本由 `package.json` 的 `mcpServerVersion` 指定，与 Unity 包版本独立。
 
 ## 许可证
@@ -426,7 +426,7 @@ git push origin master          # GitHub 镜像（master）
 
 ## English
 
-This **v10.3.1** Unity package is based on [CoplayDev/unity-mcp](https://github.com/CoplayDev/unity-mcp) v10.3.0. It isolates local HTTP endpoints and server ownership by Unity project and continues to use the upstream Python server v10.3.0.
+This **v10.3.2** Unity package is based on [CoplayDev/unity-mcp](https://github.com/CoplayDev/unity-mcp) v10.3.0. It isolates local HTTP endpoints and server ownership by Unity project, adds one-click per-project setup (auto port & server name), fixes WebSocket teardown race conditions, and continues to use the upstream Python server v10.3.0.
 
 The package exposes **36 tools** and **19 resources** over either local HTTP (`http://127.0.0.1:8080/mcp`) or stdio, and ships **29 client configurators** that are auto-discovered at runtime.
 

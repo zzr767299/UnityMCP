@@ -26,6 +26,8 @@ namespace MCPForUnity.Editor.Windows.Components.ClientConfig
         // UI Elements
         private DropdownField clientDropdown;
         private Button configureAllButton;
+        private TextField projectServerNameField;
+        private Button configureProjectButton;
         private VisualElement clientStatusIndicator;
         private Label clientStatusLabel;
         private Button configureButton;
@@ -67,6 +69,11 @@ namespace MCPForUnity.Editor.Windows.Components.ClientConfig
         /// </summary>
         public event Action<string, string> OnClientConfigMismatch;
 
+        /// <summary>
+        /// Fired when one-click per-project setup changes the local HTTP endpoint or transport scope.
+        /// </summary>
+        public event Action OnProjectEndpointChanged;
+
         public VisualElement Root { get; private set; }
 
         public McpClientConfigSection(VisualElement root)
@@ -82,6 +89,8 @@ namespace MCPForUnity.Editor.Windows.Components.ClientConfig
         {
             clientDropdown = Root.Q<DropdownField>("client-dropdown");
             configureAllButton = Root.Q<Button>("configure-all-button");
+            projectServerNameField = Root.Q<TextField>("project-server-name");
+            configureProjectButton = Root.Q<Button>("configure-project-button");
             clientStatusIndicator = Root.Q<VisualElement>("client-status-indicator");
             clientStatusLabel = Root.Q<Label>("client-status");
             configureButton = Root.Q<Button>("configure-button");
@@ -143,6 +152,17 @@ namespace MCPForUnity.Editor.Windows.Components.ClientConfig
             claudeCliPathRow.style.display = DisplayStyle.None;
             clientProjectDirRow.style.display = DisplayStyle.None;
 
+            if (projectServerNameField != null)
+            {
+                projectServerNameField.tooltip = "Unique MCP server name for this Unity project (used by One-Click Project Setup to avoid conflicts across multiple Unity projects).";
+                projectServerNameField.SetValueWithoutNotify(ProjectHttpPrefs.GetProjectServerName());
+            }
+
+            if (configureProjectButton != null)
+            {
+                configureProjectButton.tooltip = "Automatically assigns a conflict-free local port (127.0.0.1:<port>) and writes a project-specific server entry to all detected AI clients without overwriting other projects.";
+            }
+
             // Initialize the configuration display for the first selected client
             UpdateClientStatus();
             UpdateManualConfiguration();
@@ -179,6 +199,21 @@ namespace MCPForUnity.Editor.Windows.Components.ClientConfig
             });
 
             configureAllButton.clicked += OnConfigureAllClientsClicked;
+            if (configureProjectButton != null)
+            {
+                configureProjectButton.clicked += OnConfigureProjectClicked;
+            }
+            if (projectServerNameField != null)
+            {
+                projectServerNameField.RegisterCallback<FocusOutEvent>(_ => PersistProjectServerNameFromField());
+                projectServerNameField.RegisterCallback<KeyDownEvent>(evt =>
+                {
+                    if (evt.keyCode == KeyCode.Return || evt.keyCode == KeyCode.KeypadEnter)
+                    {
+                        PersistProjectServerNameFromField();
+                    }
+                });
+            }
             configureButton.clicked += OnConfigureClicked;
             installSkillsButton.clicked += OnInstallSkillsClicked;
             browseClaudeButton.clicked += OnBrowseClaudeClicked;
@@ -328,6 +363,64 @@ namespace MCPForUnity.Editor.Windows.Components.ClientConfig
             catch (Exception ex)
             {
                 EditorUtility.DisplayDialog("Configuration Failed", ex.Message, "OK");
+            }
+        }
+
+        private void PersistProjectServerNameFromField()
+        {
+            if (projectServerNameField == null)
+                return;
+
+            string sanitized = ProjectHttpPrefs.SanitizeServerName(projectServerNameField.text);
+            ProjectHttpPrefs.SetProjectServerName(sanitized);
+            projectServerNameField.SetValueWithoutNotify(sanitized);
+            if (ProjectHttpPrefs.UseProjectServerName)
+            {
+                UpdateManualConfiguration();
+            }
+        }
+
+        private void OnConfigureProjectClicked()
+        {
+            try
+            {
+                string requestedName = projectServerNameField?.text;
+                var result = MCPServiceLocator.Client.ConfigureProjectIsolatedClients(requestedName);
+
+                if (projectServerNameField != null)
+                {
+                    projectServerNameField.SetValueWithoutNotify(result.ServerName);
+                }
+
+                OnProjectEndpointChanged?.Invoke();
+
+                lastStatusChecks.Clear();
+                if (selectedClientIndex >= 0 && selectedClientIndex < configurators.Count)
+                {
+                    UpdateClientStatus();
+                    UpdateManualConfiguration();
+                }
+
+                string portNote = result.PortChanged
+                    ? $"Port updated: {result.PreviousUrl} -> {result.BaseUrl}\n(If a server was running on the old port, click Stop/Start Server or Connect.)\n\n"
+                    : string.Empty;
+
+                string message =
+                    $"Server Name: {result.ServerName}\n" +
+                    $"Endpoint: {result.McpRpcUrl}\n\n" +
+                    portNote +
+                    $"{result.Summary.GetSummaryMessage()}\n\n";
+                foreach (var msg in result.Summary.Messages)
+                {
+                    message += msg + "\n";
+                }
+
+                EditorUtility.DisplayDialog("One-Click Project Setup", message, "OK");
+            }
+            catch (Exception ex)
+            {
+                McpLog.Error($"One-click project setup failed: {ex.Message}");
+                EditorUtility.DisplayDialog("Project Setup Failed", ex.Message, "OK");
             }
         }
 
